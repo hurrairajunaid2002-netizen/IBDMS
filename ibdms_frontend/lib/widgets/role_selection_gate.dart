@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../api_config.dart';
+import 'donor_eligibility_form.dart';
 
 const _red = Color(0xFFDC2626);
 const _redDark = Color(0xFFB91C1C);
@@ -39,14 +40,81 @@ class _RoleSelectionGateState extends State<RoleSelectionGate> {
   bool _submitting = false;
   String? _error;
 
+  /// Registers the DonorProfile from the eligibility payload. Returns true on
+  /// success (or if already enrolled); on failure it sets [_error].
+  Future<bool> _enrollDonor(Map<String, dynamic> payload) async {
+    try {
+      final res = await http
+          .post(
+            Uri.parse('${ApiConfig.baseUrl}/api/donor/enroll'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ${widget.token}',
+            },
+            body: json.encode(payload),
+          )
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode == 201 || res.statusCode == 200) return true;
+
+      final body = json.decode(res.body) as Map<String, dynamic>;
+      if (mounted) {
+        setState(() =>
+            _error = body['detail']?.toString() ?? 'Could not enrol as donor.');
+      }
+      return false;
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Network error — check your connection.');
+      }
+      return false;
+    }
+  }
+
+  /// The user's registered sex, so the questionnaire shows the right questions.
+  Future<String?> _fetchGender() async {
+    try {
+      final res = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/api/donor/profile'),
+        headers: {'Authorization': 'Bearer ${widget.token}'},
+      ).timeout(const Duration(seconds: 8));
+      if (res.statusCode == 200) {
+        final data = json.decode(res.body) as Map<String, dynamic>;
+        return data['gender']?.toString();
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<void> _select(String role) async {
     if (_submitting) return;
+
+    // Donors must pass the mandatory eligibility questionnaire before their
+    // role is committed. A null result means they cancelled or failed the
+    // check — stay on the gate and don't switch roles.
+    Map<String, dynamic>? donorPayload;
+    if (role == 'Donor') {
+      final gender = await _fetchGender();
+      if (!mounted) return;
+      donorPayload = await DonorEligibilityForm.show(context, gender: gender);
+      if (donorPayload == null || !mounted) return;
+    }
+
     setState(() {
       _submitting = true;
       _error = null;
     });
 
     try {
+      // Create the DonorProfile first; the server re-validates eligibility and
+      // rejects an ineligible enrolment before we commit the role.
+      if (donorPayload != null) {
+        final enrolled = await _enrollDonor(donorPayload);
+        if (!enrolled) {
+          if (mounted) setState(() => _submitting = false);
+          return;
+        }
+      }
+
       final res = await http
           .patch(
             Uri.parse('${ApiConfig.baseUrl}/api/auth/select-role'),

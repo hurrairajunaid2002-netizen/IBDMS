@@ -7,9 +7,12 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'api_config.dart';
 import 'services/live_match_sync.dart';
-import 'services/match_contact_service.dart';
+import 'services/blood_bank_service.dart';
+import 'services/match_response_service.dart';
+import 'utils/distance_format.dart';
 import 'utils/map_location_service.dart';
 import 'widgets/my_location_fab.dart';
+import 'widgets/donor_contact_block.dart';
 import 'widgets/match_decision_card.dart';
 import 'widgets/match_found_overlay.dart';
 
@@ -52,6 +55,11 @@ class _EmergencyScreenState extends State<EmergencyScreen>
   String _selectedUrgency = 'Critical';
   int _unitsRequired = 1;
 
+  // ── Meeting blood bank (recipient picks when posting) ──────────────────────
+  List<Map<String, dynamic>> _banks = [];
+  Map<String, dynamic>? _selectedBank;
+  bool _banksLoading = false;
+
   // ── Search state (local UI) ───────────────────────────────────────────────
   bool _isSearching = false;
   bool _searchComplete = false;
@@ -64,7 +72,6 @@ class _EmergencyScreenState extends State<EmergencyScreen>
   int _matchedCount = 0;
   List<Map<String, dynamic>> _matchedDonors = [];
   List<String> _compatibleDonorGroups = [];
-  bool _matchDecisionBusy = false;
   final Map<int, Map<String, dynamic>> _authorizedByMatchId = {};
 
   // ── Countdown (local, synced from backend every 4 s) ──────────────────────
@@ -72,6 +79,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
   int _secondsUntilExpansion = _stageDurationSeconds;
   bool _awaitingExpansionRefresh = false;
   Timer? _countdownTimer;
+  Timer? _recipientLocTimer;
   final LiveMatchSync _liveSync = LiveMatchSync();
   final GlobalKey _decisionSectionKey = GlobalKey();
 
@@ -108,6 +116,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     WidgetsBinding.instance.removeObserver(this);
     _pulseCtrl.dispose();
     _countdownTimer?.cancel();
+    _recipientLocTimer?.cancel();
     _liveSync.stopPolling();
     _mapController.dispose();
     super.dispose();
@@ -163,6 +172,8 @@ class _EmergencyScreenState extends State<EmergencyScreen>
         _mapController.move(loc, 12.0);
       }
     }
+    // Load nearby blood banks so they show as pins on the map right away.
+    if (_banks.isEmpty) _loadBanks();
   }
 
   Future<void> _refineGps() async {
@@ -217,6 +228,11 @@ class _EmergencyScreenState extends State<EmergencyScreen>
               'urgency_level': _selectedUrgency,
               'request_latitude': _deviceLocation!.latitude,
               'request_longitude': _deviceLocation!.longitude,
+              if (_selectedBank != null) ...{
+                'meeting_bank_name': _selectedBank!['name'],
+                'meeting_bank_lat': _selectedBank!['latitude'],
+                'meeting_bank_lon': _selectedBank!['longitude'],
+              },
             }),
           )
           .timeout(const Duration(seconds: 20));
@@ -265,7 +281,44 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     });
   }
 
+  /// While a request is active, push the recipient's live GPS every 15s so an
+  /// accepted donor can navigate to where they actually are (not the fixed
+  /// posting point). Mirrors the donor-side location sync.
+  void _startRecipientLocationPush() {
+    _recipientLocTimer?.cancel();
+    _pushRecipientLocation(); // immediate first push
+    _recipientLocTimer = Timer.periodic(
+        const Duration(seconds: 15), (_) => _pushRecipientLocation());
+  }
+
+  Future<void> _pushRecipientLocation() async {
+    final reqId = _activeRequestId;
+    if (!mounted || reqId == null) return;
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+              desiredAccuracy: LocationAccuracy.high)
+          .timeout(const Duration(seconds: 8));
+      if (!mounted) return;
+      setState(() => _deviceLocation = LatLng(pos.latitude, pos.longitude));
+      await http
+          .put(
+            Uri.parse(
+                '${ApiConfig.baseUrl}/api/requests/$reqId/recipient-location'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ${widget.token}',
+            },
+            body: json.encode({
+              'gps_latitude': pos.latitude,
+              'gps_longitude': pos.longitude,
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {}
+  }
+
   void _startLivePolling() {
+    _startRecipientLocationPush();
     _liveSync.startWebSocket(
       token: widget.token,
       onWsMatch: (match) {
@@ -287,71 +340,84 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     );
   }
 
+  /// New FOUND donors: a short notice only. The donor must accept before any
+  /// contact details are shared (see [_hydrateAcceptedContacts]).
   Future<void> _triggerMatchPopups(List<Map<String, dynamic>> events) async {
-    if (!mounted || events.isEmpty) return;
-    await _liveSync.processNewMatches(
-      context,
-      newEvents: events,
-      onConnect: _connectMatchFromPopup,
-      onKeepLooking: _continueSearchFromPopup,
-    );
+    if (!mounted) return;
+    for (final match in events) {
+      final id = match['match_id'] as int?;
+      if (id == null || _liveSync.seenMatchIds.contains(id)) continue;
+      _liveSync.markMatchSeen(id);
+      if (match['status']?.toString() != 'FOUND') continue;
+      await MatchFoundOverlay.notifyUser();
+      if (!mounted) return;
+      final dist = match['distance_label']?.toString() ??
+          formatDistance(match['distance_km'] as num?, away: true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Compatible donor found ($dist). Waiting for them to accept…'),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    }
   }
 
-  Future<void> _connectMatchFromPopup(Map<String, dynamic> match) async {
-    await _connectMatch(match);
-    final matchId = match['match_id'] as int?;
-    if (matchId == null || !mounted) return;
-    final auth = _authorizedByMatchId[matchId];
-    if (auth != null) await _showContactUnlockedSheet(auth);
-  }
-
-  Future<void> _continueSearchFromPopup(Map<String, dynamic> match) async {
-    await _continueSearchMatch(match);
+  /// Donors who accepted: fetch their contact details (recipient-authorised)
+  /// and show them once.
+  Future<void> _hydrateAcceptedContacts() async {
+    for (final d in List<Map<String, dynamic>>.from(_matchedDonors)) {
+      final id = d['match_id'] as int?;
+      final status = d['status']?.toString() ?? '';
+      if (id == null ||
+          (status != 'ACCEPTED' && status != 'COMPLETED') ||
+          _authorizedByMatchId.containsKey(id)) {
+        continue;
+      }
+      final res = await MatchResponseService.detail(widget.token, id);
+      if (!mounted) return;
+      final auth = res.data['authorized'];
+      if (res.ok && auth is Map) {
+        final contact = Map<String, dynamic>.from(auth);
+        setState(() => _authorizedByMatchId[id] = contact);
+        await MatchFoundOverlay.notifyUser();
+        if (!mounted) return;
+        await _showContactUnlockedSheet(contact);
+      }
+    }
   }
 
   Future<void> _showContactUnlockedSheet(Map<String, dynamic> auth) async {
     if (!mounted) return;
-    final phone = auth['phone']?.toString();
-    final lat = (auth['request_latitude'] as num?)?.toDouble();
-    final lon = (auth['request_longitude'] as num?)?.toDouble();
-
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Contact unlocked',
-              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: Colors.green[800],
-                  ),
-            ),
-            const SizedBox(height: 12),
-            if (phone != null && phone.isNotEmpty)
-              ElevatedButton.icon(
-                onPressed: () => MatchContactService.dialPhone(phone),
-                icon: const Icon(Icons.phone),
-                label: Text('Call $phone'),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+              20, 16, 20, 24 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'A donor accepted your request!',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: Colors.green[800],
+                    ),
               ),
-            if (lat != null && lon != null) ...[
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () => MatchContactService.openMaps(
-                  latitude: lat,
-                  longitude: lon,
-                ),
-                icon: const Icon(Icons.directions),
-                label: const Text('Open in Maps'),
+              const SizedBox(height: 12),
+              DonorContactBlock(
+                authorized: auth,
+                title: 'Donor contact',
+                completed: (auth['status']?.toString() == 'COMPLETED'),
               ),
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -377,6 +443,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
           .toList();
       _searchStatus = data['status'] as String? ?? _searchStatus;
     });
+    await _hydrateAcceptedContacts();
   }
 
   List<Map<String, dynamic>> _parseNewMatchEvents(Map<String, dynamic> data) {
@@ -427,85 +494,21 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     }
   }
 
-  Map<String, dynamic>? get _foundMatchForDecision {
+  /// First donor still deciding (FOUND).
+  Map<String, dynamic>? get _waitingMatch {
     for (final d in _matchedDonors) {
-      final status = d['status']?.toString() ?? '';
-      if (status == 'FOUND') return d;
+      if ((d['status']?.toString() ?? '') == 'FOUND') return d;
     }
     return null;
   }
 
-  void _applyMatchDecisionResult(
-    int matchId,
-    Map<String, dynamic> result,
-  ) {
-    final status = result['status']?.toString() ?? '';
-    final authorized = result['authorized'] as Map<String, dynamic>?;
-    setState(() {
-      _matchedDonors = _matchedDonors.map((d) {
-        if (d['match_id'] == matchId) {
-          return {...d, 'status': status};
-        }
-        return d;
-      }).toList();
-      if (authorized != null) {
-        _authorizedByMatchId[matchId] = authorized;
-      }
-    });
-  }
-
-  Future<void> _connectMatch(Map<String, dynamic> match) async {
-    final matchId = match['match_id'] as int?;
-    if (matchId == null || _matchDecisionBusy) return;
-    setState(() => _matchDecisionBusy = true);
-    try {
-      final result = await MatchDecisionCard.connect(
-        token: widget.token,
-        matchId: matchId,
-      );
-      if (!mounted) return;
-      if (result != null) {
-        _applyMatchDecisionResult(matchId, result);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Connected! Contact details unlocked.'),
-            ),
-          );
-          final auth = _authorizedByMatchId[matchId];
-          if (auth != null) await _showContactUnlockedSheet(auth);
-        }
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not connect. Try again.')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _matchDecisionBusy = false);
+  /// Card to feature: an accepted donor first, otherwise the first waiting one.
+  Map<String, dynamic>? get _featuredMatch {
+    for (final d in _matchedDonors) {
+      final status = d['status']?.toString() ?? '';
+      if (status == 'ACCEPTED' || status == 'COMPLETED') return d;
     }
-  }
-
-  Future<void> _continueSearchMatch(Map<String, dynamic> match) async {
-    final matchId = match['match_id'] as int?;
-    if (matchId == null || _matchDecisionBusy) return;
-    setState(() => _matchDecisionBusy = true);
-    try {
-      final result = await MatchDecisionCard.continueSearch(
-        token: widget.token,
-        matchId: matchId,
-      );
-      if (!mounted) return;
-      if (result != null) {
-        _applyMatchDecisionResult(matchId, result);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Donor saved as backup — search continues.'),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _matchDecisionBusy = false);
-    }
+    return _waitingMatch;
   }
 
   Future<void> _cancelSearch() async {
@@ -526,6 +529,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
 
   void _endSearch({required bool fromBackend}) {
     _countdownTimer?.cancel();
+    _recipientLocTimer?.cancel();
     _liveSync.stopPolling();
     _liveSync.stopWebSocket();
     _pulseCtrl.stop();
@@ -547,6 +551,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
   }
 
   void _clearResults() {
+    _recipientLocTimer?.cancel();
     _liveSync.reset();
     setState(() {
         _searchComplete = false;
@@ -648,6 +653,42 @@ class _EmergencyScreenState extends State<EmergencyScreen>
             ),
           );
         }),
+        // Nearby blood banks — tap a pin to set it as the meeting point.
+        ..._banks.map((b) {
+          final lat = (b['latitude'] as num).toDouble();
+          final lon = (b['longitude'] as num).toDouble();
+          final selected = _selectedBank != null && _selectedBank!['id'] == b['id'];
+          return Marker(
+            point: LatLng(lat, lon),
+            width: selected ? 40 : 30,
+            height: selected ? 40 : 30,
+            child: GestureDetector(
+              onTap: () {
+                setState(() => _selectedBank = b);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Meeting point: ${b['name']}'),
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
+              },
+              child: Container(
+                decoration: BoxDecoration(
+                  color: selected ? const Color(0xFF2E7D32) : Colors.teal[700],
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                      color: selected ? Colors.white : Colors.white70,
+                      width: selected ? 3 : 2),
+                  boxShadow: const [
+                    BoxShadow(color: Colors.black26, blurRadius: 4)
+                  ],
+                ),
+                child: Icon(Icons.local_hospital,
+                    color: Colors.white, size: selected ? 20 : 15),
+              ),
+            ),
+          );
+        }),
       ];
 
   // ── Build ─────────────────────────────────────────────────────────────────
@@ -669,11 +710,11 @@ class _EmergencyScreenState extends State<EmergencyScreen>
             ),
       body: Column(
         children: [
-          if (_isSearching && _foundMatchForDecision != null)
+          if (_isSearching && _waitingMatch != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
               child: MatchFoundBanner(
-                match: _foundMatchForDecision!,
+                match: _waitingMatch!,
                 onTap: _scrollToDecisionCard,
               ),
             ),
@@ -776,6 +817,89 @@ class _EmergencyScreenState extends State<EmergencyScreen>
         ),
       );
 
+  /// Loads nearby blood banks and auto-selects the closest as the default
+  /// meeting point. [setSheet] (optional) refreshes an open config sheet.
+  Future<void> _loadBanks([void Function(void Function())? setSheet]) async {
+    if (_deviceLocation == null || _banksLoading) return;
+    setState(() => _banksLoading = true);
+    setSheet?.call(() {});
+    final banks = await BloodBankService.nearby(
+      widget.token,
+      _deviceLocation!.latitude,
+      _deviceLocation!.longitude,
+    );
+    if (!mounted) return;
+    setState(() {
+      _banks = banks;
+      _banksLoading = false;
+      _selectedBank ??= banks.isNotEmpty ? banks.first : null;
+    });
+    setSheet?.call(() {});
+  }
+
+  void _showBankPicker(void Function(void Function()) setSheet) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.9,
+        builder: (ctx, scroll) => Column(
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Choose a meeting blood bank',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            ),
+            if (_banks.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                    'No blood banks found nearby. You can still post the '
+                    'request and agree a place by phone after a donor accepts.',
+                    textAlign: TextAlign.center),
+              ),
+            Expanded(
+              child: ListView.separated(
+                controller: scroll,
+                itemCount: _banks.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (_, i) {
+                  final b = _banks[i];
+                  final selected = _selectedBank != null &&
+                      _selectedBank!['id'] == b['id'];
+                  return ListTile(
+                    leading: Icon(Icons.local_hospital,
+                        color: selected
+                            ? const Color(0xFFB71C1C)
+                            : Colors.grey[600]),
+                    title: Text(b['name']?.toString() ?? 'Blood bank'),
+                    subtitle: Text([
+                      formatDistance(b['distance_km'] as num?, away: true),
+                      if (b['address'] != null) b['address'].toString(),
+                    ].join(' · ')),
+                    trailing: selected
+                        ? const Icon(Icons.check_circle,
+                            color: Color(0xFFB71C1C))
+                        : null,
+                    onTap: () {
+                      setState(() => _selectedBank = b);
+                      setSheet(() {});
+                      Navigator.pop(ctx);
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showConfigSheet() {
     showModalBottomSheet(
       context: context,
@@ -783,7 +907,9 @@ class _EmergencyScreenState extends State<EmergencyScreen>
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (_) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
+        builder: (ctx, setSheet) {
+          if (_banks.isEmpty && !_banksLoading) _loadBanks(setSheet);
+          return Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -794,7 +920,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
                       TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
-                value: _selectedBloodGroup,
+                initialValue: _selectedBloodGroup,
                 decoration:
                     const InputDecoration(labelText: 'Blood Group Required'),
                 items: _bloodGroups
@@ -807,7 +933,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
-                value: _selectedUrgency,
+                initialValue: _selectedUrgency,
                 decoration:
                     const InputDecoration(labelText: 'Urgency Level'),
                 items: _urgencies
@@ -846,13 +972,57 @@ class _EmergencyScreenState extends State<EmergencyScreen>
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
+              // ── Meeting blood bank ──────────────────────────────────────
+              const Text('Meeting blood bank',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              InkWell(
+                onTap: _banksLoading ? null : () => _showBankPicker(setSheet),
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.grey.shade400),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.local_hospital,
+                          color: Color(0xFFB71C1C)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _banksLoading
+                            ? const Text('Finding nearby blood banks…')
+                            : Text(
+                                _selectedBank?['name']?.toString() ??
+                                    (_banks.isEmpty
+                                        ? 'None found — tap to retry (optional)'
+                                        : 'Tap to choose a meeting point'),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600),
+                              ),
+                      ),
+                      if (_banksLoading)
+                        const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child:
+                                CircularProgressIndicator(strokeWidth: 2))
+                      else
+                        const Icon(Icons.chevron_right),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
               ElevatedButton(
                   onPressed: () => Navigator.pop(context),
                   child: const Text('Apply')),
             ],
           ),
-        ),
+        );
+        },
       ),
     );
   }
@@ -902,7 +1072,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
             if (_isSearching || _searchComplete)
               AnimatedBuilder(
                 animation: _pulseAlpha,
-                builder: (_, __) => CircleLayer(
+                builder: (_, _) => CircleLayer(
                     circles: _buildCircles(center, _pulseAlpha.value)),
               ),
             MarkerLayer(markers: _buildMarkers(center)),
@@ -1122,20 +1292,14 @@ class _EmergencyScreenState extends State<EmergencyScreen>
                 ],
               ),
 
-              if (_foundMatchForDecision != null) ...[
+              if (_featuredMatch != null) ...[
                 const SizedBox(height: 12),
                 KeyedSubtree(
                   key: _decisionSectionKey,
                   child: MatchDecisionCard(
-                    match: _foundMatchForDecision!,
-                    token: widget.token,
-                    busy: _matchDecisionBusy,
+                    match: _featuredMatch!,
                     authorized: _authorizedByMatchId[
-                        _foundMatchForDecision!['match_id'] as int? ?? -1],
-                    onConnect: () =>
-                        _connectMatch(_foundMatchForDecision!),
-                    onContinueSearch: () =>
-                        _continueSearchMatch(_foundMatchForDecision!),
+                        _featuredMatch!['match_id'] as int? ?? -1],
                   ),
                 ),
               ],
@@ -1197,8 +1361,14 @@ class _EmergencyScreenState extends State<EmergencyScreen>
 
     return Container(
       color: Colors.white,
+      // Cap the panel so a tall result (accepted donor + contact + action
+      // buttons) scrolls inside this area instead of overflowing the screen.
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.55,
+      ),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-      child: Column(
+      child: SingleChildScrollView(
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1221,17 +1391,12 @@ class _EmergencyScreenState extends State<EmergencyScreen>
                   onPressed: _clearResults, child: const Text('Clear')),
             ],
           ),
-          if (_foundMatchForDecision != null) ...[
+          if (_featuredMatch != null) ...[
             const SizedBox(height: 10),
             MatchDecisionCard(
-              match: _foundMatchForDecision!,
-              token: widget.token,
-              busy: _matchDecisionBusy,
+              match: _featuredMatch!,
               authorized: _authorizedByMatchId[
-                  _foundMatchForDecision!['match_id'] as int? ?? -1],
-              onConnect: () => _connectMatch(_foundMatchForDecision!),
-              onContinueSearch: () =>
-                  _continueSearchMatch(_foundMatchForDecision!),
+                  _featuredMatch!['match_id'] as int? ?? -1],
             ),
           ],
           if (_matchedDonors.isNotEmpty) ...[
@@ -1241,12 +1406,13 @@ class _EmergencyScreenState extends State<EmergencyScreen>
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: _matchedDonors.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                separatorBuilder: (_, _) => const SizedBox(width: 10),
                 itemBuilder: (_, i) => _donorCard(_matchedDonors[i]),
               ),
             ),
           ],
         ],
+        ),
       ),
     );
   }
@@ -1258,7 +1424,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     final name =
         d['donor_alias']?.toString() ?? d['name']?.toString() ?? 'Donor';
     final dist = d['distance_label']?.toString() ??
-        '${d['distance_km'] ?? '—'} km';
+        formatDistance(d['distance_km'] as num?);
     final blood = d['blood_group']?.toString();
     final phone = auth?['phone']?.toString();
     final showPhone =
@@ -1272,7 +1438,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
       case 'COMPLETED':
         badgeBg = Colors.green[100]!;
         badgeFg = Colors.green[800]!;
-        badgeLabel = 'Connected';
+        badgeLabel = 'Accepted';
         break;
       case 'CONTINUED_SEARCH':
         badgeBg = Colors.blue[100]!;
@@ -1282,7 +1448,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
       default:
         badgeBg = Colors.orange[100]!;
         badgeFg = Colors.orange[800]!;
-        badgeLabel = 'Awaiting';
+        badgeLabel = 'Awaiting reply';
     }
 
     return Container(
@@ -1318,7 +1484,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
                   style: const TextStyle(fontSize: 11),
                   overflow: TextOverflow.ellipsis)
             else
-              Text('🔒 Contact locked',
+              Text('🔒 Unlocks when donor accepts',
                   style: TextStyle(fontSize: 10, color: Colors.grey[600])),
             const Spacer(),
             Container(

@@ -199,7 +199,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                   ),
                   const SizedBox(height: 16),
                   DropdownButtonFormField<String>(
-                    value: _selectedBloodGroup,
+                    initialValue: _selectedBloodGroup,
                     decoration: const InputDecoration(
                       labelText: 'Blood Group  *',
                       prefixIcon: Icon(Icons.bloodtype),

@@ -11,6 +11,13 @@ class MatchContactService {
     return launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
+  static Future<bool> sendSms(String? phone) async {
+    if (phone == null || phone.trim().isEmpty) return false;
+    final cleaned = phone.replaceAll(RegExp(r'[^\d+]'), '');
+    return launchUrl(Uri(scheme: 'sms', path: cleaned),
+        mode: LaunchMode.externalApplication);
+  }
+
   static Future<bool> openMaps({
     required double latitude,
     required double longitude,

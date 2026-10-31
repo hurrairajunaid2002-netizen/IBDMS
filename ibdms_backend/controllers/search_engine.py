@@ -16,6 +16,7 @@ from controllers.matching_service import (
     count_accepted_matches,
     next_radius_tier,
     push_found_ws_events,
+    expire_stale_matches,
     search_donors_at_radius,
     sync_match_records,
 )
@@ -29,6 +30,8 @@ def _run_escalation_cycle() -> None:
     db = SessionLocal()
     try:
         now = datetime.utcnow()
+        if expire_stale_matches(db):
+            db.commit()
         pending = (
             db.query(BloodRequest)
             .filter(BloodRequest.status == "Pending")

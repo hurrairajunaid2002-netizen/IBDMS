@@ -1,29 +1,70 @@
-from fastapi import APIRouter
-from pydantic import BaseModel
-from controllers.chatbot_controller import process_chatbot_query, process_chat_message
+from typing import Optional
+
+import jwt
+from fastapi import APIRouter, Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from config.database import get_db
+from controllers.assistant import DEFAULT_SUGGESTIONS, answer
+from middleware.auth_guard import ALGORITHM, SECRET_KEY
 
 router = APIRouter(prefix="/api/chatbot", tags=["AI Conversational Agent Pipeline"])
 
+# Login is optional: visitors get project help, signed-in users also get
+# answers about their own requests, eligibility and history.
+_optional_bearer = HTTPBearer(auto_error=False)
+
+
+def _optional_user_id(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+) -> Optional[int]:
+    if credentials is None:
+        return None
+    try:
+        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
+        sub = payload.get("sub")
+        return int(sub) if sub is not None else None
+    except (jwt.PyJWTError, ValueError):
+        return None
+
 
 class ChatMessageSchema(BaseModel):
-    message: str
+    message: str = Field(..., max_length=1000)
 
 
 @router.get("/query")
-def chat_get(user_message: str):
+def chat_get(
+    user_message: str,
+    db: Session = Depends(get_db),
+    user_id: Optional[int] = Depends(_optional_user_id),
+):
     """Legacy GET endpoint — preserved for compatibility."""
-    return {"reply": process_chatbot_query(user_message)}
+    return {"reply": answer(user_message, db, user_id)["response"]}
+
+
+@router.get("/suggestions")
+def chat_suggestions():
+    """Starter questions for the chat widget."""
+    return {"suggestions": DEFAULT_SUGGESTIONS}
 
 
 @router.post("/message")
-def chat_post(payload: ChatMessageSchema):
+def chat_post(
+    payload: ChatMessageSchema,
+    db: Session = Depends(get_db),
+    user_id: Optional[int] = Depends(_optional_user_id),
+):
     """
-    RAG-based POST endpoint.
-    Applies scope guard, BM25-lite retrieval, and returns structured response.
+    Project assistant. Scope guard + phrase retrieval over the IBDMS knowledge
+    base, plus account-aware answers when a valid Bearer token is supplied.
     """
-    result = process_chat_message(payload.message)
+    result = answer(payload.message, db, user_id)
     return {
         "reply": result["response"],
         "in_scope": result["in_scope"],
         "confidence": result["confidence"],
+        "suggestions": result["suggestions"],
+        "source": result["source"],
     }

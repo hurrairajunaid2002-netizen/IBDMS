@@ -64,7 +64,7 @@ class DonorDashboardScreen extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     "Your contribution saves lives. Thank you for being part of IBDMS.",
-                    style: TextStyle(color: Colors.white.withOpacity(0.9), fontSize: 13),
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 13),
                   ),
                 ],
               ),
@@ -175,7 +175,7 @@ class _InfoCard extends StatelessWidget {
         border: Border.all(color: Colors.grey.shade200),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.06),
+            color: Colors.grey.withValues(alpha: 0.06),
             blurRadius: 6,
             offset: const Offset(0, 2),
           ),

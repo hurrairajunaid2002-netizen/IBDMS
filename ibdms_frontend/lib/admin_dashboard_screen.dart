@@ -1292,7 +1292,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     return ListView.separated(
       padding: const EdgeInsets.all(12),
       itemCount: _donors.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (_, i) {
         final d = _donors[i];
         return Card(
@@ -1321,7 +1321,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     return ListView.separated(
       padding: const EdgeInsets.all(12),
       itemCount: _requests.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (_, i) {
         final r = _requests[i];
         return Card(
@@ -1556,7 +1556,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     return ListView.builder(
       padding: const EdgeInsets.all(16),
       itemCount: 8,
-      itemBuilder: (_, __) => Padding(
+      itemBuilder: (_, _) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: _shimmerBox(height: 44),
       ),
@@ -1628,7 +1628,10 @@ class _DonorEditSheetState extends State<_DonorEditSheet> {
   @override
   Widget build(BuildContext context) {
     return Drawer(
-      width: 400,
+      // Clamp so the drawer never exceeds the screen on narrow phones.
+      width: MediaQuery.of(context).size.width < 460
+          ? MediaQuery.of(context).size.width * 0.88
+          : 400,
       child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -1661,7 +1664,7 @@ class _DonorEditSheetState extends State<_DonorEditSheet> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
-                value: _blood,
+                initialValue: _blood,
                 decoration: const InputDecoration(labelText: 'Blood Group'),
                 items: _bloodGroups
                     .where((b) => b != 'ALL')
@@ -1770,7 +1773,10 @@ class _RequestEditSheetState extends State<_RequestEditSheet> {
   @override
   Widget build(BuildContext context) {
     return Drawer(
-      width: 400,
+      // Clamp so the drawer never exceeds the screen on narrow phones.
+      width: MediaQuery.of(context).size.width < 460
+          ? MediaQuery.of(context).size.width * 0.88
+          : 400,
       child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -1800,7 +1806,7 @@ class _RequestEditSheetState extends State<_RequestEditSheet> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
-                value: _blood,
+                initialValue: _blood,
                 decoration:
                     const InputDecoration(labelText: 'Blood Group Urgency'),
                 items: _bloodGroups
@@ -1813,7 +1819,7 @@ class _RequestEditSheetState extends State<_RequestEditSheet> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
-                value: _status,
+                initialValue: _status,
                 decoration:
                     const InputDecoration(labelText: 'Status Override'),
                 items: _requestStatuses

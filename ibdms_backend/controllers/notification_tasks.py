@@ -179,3 +179,23 @@ def schedule_recipient_accepted_email(
             request_lon,
             request_id,
         )
+
+
+def schedule_donation_code_email(
+    background_tasks: BackgroundTasks,
+    recipient_email: str,
+    recipient_name: str,
+    donor_name: str,
+    blood_group: str,
+    code: str,
+) -> None:
+    """Emails the recipient the hand-off code they read to the donor."""
+    if _valid_email(recipient_email):
+        background_tasks.add_task(
+            nc.send_donation_code_email,
+            recipient_email,
+            recipient_name,
+            donor_name,
+            blood_group,
+            code,
+        )

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from models.user import User
 from models.donor import DonorProfile
+from controllers.recipient_service import get_or_create_recipient
 from schemas.auth_schema import (
     UserRegisterSchema,
     CompleteProfileSchema,
@@ -51,6 +52,7 @@ def _token_response(user: User, needs_profile: bool = False) -> dict:
         "role": user.role,
         "full_name": user.full_name,
         "blood_group": user.blood_group,
+        "gender": user.gender,
         "needs_profile": needs_profile,
         "needs_role_selection": user.role == "Unassigned",
     }
@@ -66,7 +68,6 @@ def _upsert_donor_profile(db: Session, user: User) -> None:
         return
     profile = DonorProfile(
         user_id=user.user_id,
-        blood_group=user.blood_group or "O+",
         gps_latitude=24.8607,
         gps_longitude=67.0011,
         weight_kg=70.0,
@@ -98,6 +99,7 @@ def register_new_user(db: Session, data: UserRegisterSchema) -> User:
         role="Unassigned",
         phone_number=data.phone_number,
         blood_group=data.blood_group,
+        gender=getattr(data, "gender", None),
     )
     db.add(db_user)
     db.flush()  # Populate db_user.user_id without committing.
@@ -112,7 +114,6 @@ def register_new_user(db: Session, data: UserRegisterSchema) -> User:
 
     profile = DonorProfile(
         user_id=db_user.user_id,
-        blood_group=data.blood_group,
         gps_latitude=data.gps_latitude or 24.8607,
         gps_longitude=data.gps_longitude or 67.0011,
         weight_kg=data.weight_kg or 70.0,
@@ -270,6 +271,8 @@ def complete_profile(db: Session, user_id: int, data: CompleteProfileSchema) -> 
 
     user.phone_number = data.phone_number
     user.blood_group = data.blood_group
+    if getattr(data, "gender", None):
+        user.gender = data.gender
     _upsert_donor_profile(db, user)
     db.commit()
     db.refresh(user)
@@ -290,6 +293,8 @@ def select_role(db: Session, user_id: int, role: str) -> dict:
         raise ValueError("Administrator accounts cannot change role here.")
 
     user.role = role
+    if role == "Recipient":
+        get_or_create_recipient(db, user.user_id)
     db.commit()
     db.refresh(user)
     return _token_response(user, needs_profile=False)

@@ -20,6 +20,7 @@ class UserRegisterSchema(BaseModel):
     password: str = Field(..., min_length=6)
     phone_number: str = Field(..., min_length=7, max_length=20)
     blood_group: str = Field(..., max_length=5, description="A+, A-, B+, B-, AB+, AB-, O+, O-")
+    gender: str = Field(..., description="Male or Female")
 
     # Optional donor-profile bootstrap fields (GPS captured on mobile).
     weight_kg: Optional[float] = Field(None, ge=30.0)
@@ -50,6 +51,14 @@ class UserRegisterSchema(BaseModel):
             raise ValueError("Phone number must contain at least 7 digits.")
         return v.strip()
 
+    @field_validator("gender")
+    @classmethod
+    def validate_gender(cls, v: str) -> str:
+        norm = (v or "").strip().capitalize()
+        if norm not in {"Male", "Female"}:
+            raise ValueError("Gender must be Male or Female.")
+        return norm
+
 
 class GoogleSignInSchema(BaseModel):
     """Payload from the Flutter google_sign_in plugin."""
@@ -66,8 +75,19 @@ class CompleteProfileSchema(BaseModel):
     """Sent after Google Sign-In when blood_group or phone_number is missing."""
     phone_number: str = Field(..., min_length=7, max_length=20)
     blood_group: str = Field(..., max_length=5)
+    gender: Optional[str] = Field(None, description="Male or Female")
     weight_kg: Optional[float] = None
     dob: Optional[str] = None
+
+    @field_validator("gender")
+    @classmethod
+    def validate_gender(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v.strip() == "":
+            return None
+        norm = v.strip().capitalize()
+        if norm not in {"Male", "Female"}:
+            raise ValueError("Gender must be Male or Female.")
+        return norm
 
     @field_validator("blood_group")
     @classmethod
@@ -123,5 +143,6 @@ class TokenResponseSchema(BaseModel):
     role: str
     full_name: str
     blood_group: Optional[str] = None
+    gender: Optional[str] = None
     needs_profile: bool = False  # True when Google user has no phone/blood_group
     needs_role_selection: bool = False  # True when role is still Unassigned

@@ -209,7 +209,7 @@ class _DesktopLayout extends StatelessWidget {
                     const Icon(Icons.arrow_back_ios, color: Colors.white54, size: 14),
                     const SizedBox(width: 4),
                     Text('Back to site',
-                        style: TextStyle(color: Colors.white.withOpacity(0.7), fontSize: 13)),
+                        style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 13)),
                   ]),
                 ),
                 const Spacer(),
@@ -218,7 +218,7 @@ class _DesktopLayout extends StatelessWidget {
                   Container(
                     width: 44, height: 44,
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.2),
+                      color: Colors.white.withValues(alpha: 0.2),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Icon(Icons.bloodtype, color: Colors.white, size: 26),
@@ -239,7 +239,7 @@ class _DesktopLayout extends StatelessWidget {
                 Text(
                   'Pakistan\'s first AI-powered blood donor network.\nReal-time GPS matching. Emergency alerts in seconds.',
                   style: TextStyle(
-                    fontSize: 15, color: Colors.white.withOpacity(0.8), height: 1.6,
+                    fontSize: 15, color: Colors.white.withValues(alpha: 0.8), height: 1.6,
                   ),
                 ),
                 const SizedBox(height: 48),
@@ -247,9 +247,9 @@ class _DesktopLayout extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(24),
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.12),
+                    color: Colors.white.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.white.withOpacity(0.2)),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -257,7 +257,7 @@ class _DesktopLayout extends StatelessWidget {
                       Text(
                         '"IBDMS found a compatible donor within 3 minutes during my father\'s emergency surgery. It literally saved his life."',
                         style: TextStyle(
-                          fontSize: 14, color: Colors.white.withOpacity(0.9),
+                          fontSize: 14, color: Colors.white.withValues(alpha: 0.9),
                           fontStyle: FontStyle.italic, height: 1.6,
                         ),
                       ),
@@ -265,13 +265,13 @@ class _DesktopLayout extends StatelessWidget {
                       Row(children: [
                         CircleAvatar(
                           radius: 16,
-                          backgroundColor: Colors.white.withOpacity(0.3),
+                          backgroundColor: Colors.white.withValues(alpha: 0.3),
                           child: const Text('A', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                         ),
                         const SizedBox(width: 10),
                         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text('Ahmed R.', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
-                          Text('Karachi, Pakistan', style: TextStyle(color: Colors.white.withOpacity(0.65), fontSize: 11)),
+                          Text('Karachi, Pakistan', style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 11)),
                         ]),
                       ]),
                     ],
@@ -324,7 +324,7 @@ class _BrandStat extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
-        Text(label, style: TextStyle(fontSize: 12, color: Colors.white.withOpacity(0.7))),
+        Text(label, style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.7))),
       ],
     );
   }
@@ -509,7 +509,7 @@ class _LoginForm extends StatelessWidget {
           Text(
             'By signing in you agree to our Terms of Service and Privacy Policy.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11, color: _slate500.withOpacity(0.8)),
+            style: TextStyle(fontSize: 11, color: _slate500.withValues(alpha: 0.8)),
           ),
         ],
       ),

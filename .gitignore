@@ -71,3 +71,7 @@ Thumbs.db
 # ── LOGS & OS ──────────────────────────────
 *.log
 *.class
+
+# ── DATABASE BACKUPS (contain real data; never commit) ──
+ibdms_backend/backups/
+*.sql

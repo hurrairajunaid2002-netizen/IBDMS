@@ -12,7 +12,7 @@ Location-aware donor discovery with:
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
@@ -38,6 +38,39 @@ INITIAL_RADIUS_KM: float = 5.0
 STEP_KM: float = 5.0
 MAX_RADIUS_KM: float = 50.0
 
+# A donor has this long to accept / decline before the invitation expires.
+DONOR_RESPONSE_SECONDS: int = 300
+
+
+def respond_seconds_left(match: Optional[DonorMatchResponse]) -> Optional[int]:
+    """Seconds the donor still has to answer a FOUND invitation (None when not pending)."""
+    if match is None or match.status != "FOUND" or match.expires_at is None:
+        return None
+    return max(0, int((match.expires_at - datetime.utcnow()).total_seconds()))
+
+
+def expire_stale_matches(db: Session) -> int:
+    """
+    FOUND -> EXPIRED when the donor ran out of time or the request is no longer
+    Pending (fulfilled / cancelled / unfulfilled). Caller commits.
+    """
+    now = datetime.utcnow()
+    expired = 0
+    rows = (
+        db.query(DonorMatchResponse, BloodRequest)
+        .join(BloodRequest, DonorMatchResponse.request_id == BloodRequest.request_id)
+        .filter(DonorMatchResponse.status == "FOUND")
+        .all()
+    )
+    for match, req in rows:
+        timed_out = match.expires_at is not None and match.expires_at <= now
+        if timed_out or req.status != "Pending":
+            match.status = "EXPIRED"
+            match.expires_at = None
+            match.updated_at = now
+            expired += 1
+    return expired
+
 
 def bounding_box(
     lat: float, lon: float, radius_km: float
@@ -60,7 +93,13 @@ def next_radius_tier(current_km: float) -> float:
 
 
 def distance_label(km: float) -> str:
-    return f"{km:.1f} km away"
+    """Google-Maps style: metres under 1 km (nearest 10 m), then km."""
+    metres = max(10, int(round(km * 100)) * 10)
+    if metres < 1000:
+        return f"{metres} m away"
+    if round(km, 1) < 10:
+        return f"{km:.1f} km away"
+    return f"{round(km)} km away"
 
 
 def donor_alias(full_name: str) -> str:
@@ -201,6 +240,7 @@ def sync_match_records(
             donor_user_id=uid,
             status="FOUND",
             distance_km=float(donor.get("distance_km", 0)),
+            expires_at=datetime.utcnow() + timedelta(seconds=DONOR_RESPONSE_SECONDS),
         )
         db.add(row)
         records.append(row)
@@ -247,7 +287,8 @@ def to_discovery_donor(
         distance_km=dist,
         distance_label=distance_label(dist),
         status=status,
-        requires_decision=status in ("FOUND",),
+        requires_decision=False,
+        respond_seconds_left=respond_seconds_left(match),
     )
 
 
@@ -265,7 +306,8 @@ def to_match_overview(
         distance_km=dist,
         distance_label=distance_label(dist),
         status=match.status,
-        requires_decision=match.status == "FOUND",
+        requires_decision=False,
+        respond_seconds_left=respond_seconds_left(match),
     )
 
 
@@ -286,17 +328,48 @@ def to_authorized_donor(
         .filter(DonorProfile.user_id == match.donor_user_id)
         .first()
     )
+
+    # Donor's current stored GPS (kept live by the Alerts screen). Recompute the
+    # distance from it so the recipient sees an accurate figure, not a stale one.
+    donor_lat = float(profile.gps_latitude) if profile and profile.gps_latitude is not None else None
+    donor_lon = float(profile.gps_longitude) if profile and profile.gps_longitude is not None else None
+    distance = float(match.distance_km)
+    if donor_lat is not None and donor_lon is not None:
+        distance = round(
+            calculate_haversine_distance(
+                float(request.request_latitude),
+                float(request.request_longitude),
+                donor_lat,
+                donor_lon,
+            ),
+            2,
+        )
+
     return AuthorizedDonorDTO(
         match_id=match.match_id,
         donor_alias=donor_alias(user.full_name),
         blood_group=profile.blood_group if profile else (user.blood_group or ""),
-        distance_km=float(match.distance_km),
+        distance_km=distance,
         status=match.status,
         full_name=user.full_name,
         phone=user.phone_number or None,
         email=user.email or None,
         request_latitude=float(request.request_latitude),
         request_longitude=float(request.request_longitude),
+        donor_latitude=donor_lat,
+        donor_longitude=donor_lon,
+        meeting_bank_name=request.meeting_bank_name,
+        meeting_bank_lat=(
+            float(request.meeting_bank_lat)
+            if request.meeting_bank_lat is not None
+            else None
+        ),
+        meeting_bank_lon=(
+            float(request.meeting_bank_lon)
+            if request.meeting_bank_lon is not None
+            else None
+        ),
+        donation_code=match.donation_code,
     )
 
 
@@ -315,6 +388,7 @@ def build_discovery_request(
         status=req.status,
         match_id=match.match_id if match else None,
         match_status=match.status if match else None,
+        respond_seconds_left=respond_seconds_left(match),
     )
 
 

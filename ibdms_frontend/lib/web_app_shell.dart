@@ -4,6 +4,7 @@ import 'chatbot_screen.dart';
 import 'active_alerts_screen.dart';
 import 'user_profile_screen.dart';
 import 'landing_page.dart';
+import 'widgets/chat_widget.dart';
 import 'widgets/role_selection_gate.dart';
 
 const _red = Color(0xFFDC2626);
@@ -129,7 +130,7 @@ class _WebAppShellState extends State<WebAppShell> {
               borderRadius: BorderRadius.circular(16),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.04),
+                  color: Colors.black.withValues(alpha: 0.04),
                   blurRadius: 12,
                   offset: const Offset(0, 2),
                 ),
@@ -220,7 +221,9 @@ class _WebAppShellState extends State<WebAppShell> {
                   token: _token,
                   userName: widget.userName,
                   onComplete: _onRoleSelected,
-                ),
+                )
+              else
+                ChatWidgetOverlay(token: _token, bottomOffset: 24),
             ],
           ),
         );
@@ -352,7 +355,7 @@ class _Sidebar extends StatelessWidget {
                         ),
                         Text(
                           role,
-                          style: TextStyle(color: Colors.white.withOpacity(0.45), fontSize: 11),
+                          style: TextStyle(color: Colors.white.withValues(alpha: 0.45), fontSize: 11),
                         ),
                       ],
                     ),
@@ -477,13 +480,13 @@ class _SidebarItemState extends State<_SidebarItem> {
             ),
             decoration: BoxDecoration(
               color: active
-                  ? _red.withOpacity(0.18)
+                  ? _red.withValues(alpha: 0.18)
                   : _hovered
-                      ? Colors.white.withOpacity(0.06)
+                      ? Colors.white.withValues(alpha: 0.06)
                       : Colors.transparent,
               borderRadius: BorderRadius.circular(10),
               border: active
-                  ? Border.all(color: _red.withOpacity(0.35))
+                  ? Border.all(color: _red.withValues(alpha: 0.35))
                   : null,
             ),
             child: Row(
@@ -549,7 +552,7 @@ class _TopBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.04),
+            color: Colors.black.withValues(alpha: 0.04),
             blurRadius: 8,
             offset: const Offset(0, 2),
           ),

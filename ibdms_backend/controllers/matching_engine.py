@@ -21,7 +21,7 @@ from controllers.blood_compatibility import (
 from models.donor import DonorProfile
 from models.user import User
 
-DONATION_DEFERRAL_DAYS = 60
+DONATION_DEFERRAL_DAYS = 56
 EARTH_RADIUS_KM = 6371.0
 MATCH_DEBUG = os.getenv("IBDMS_MATCH_DEBUG", "1").lower() not in ("0", "false", "no")
 
@@ -213,7 +213,7 @@ def process_matching_pipeline(
         elif dist_km is not None and dist_km > search_radius:
             reasons.append(f"outside radius ({dist_km * 1000:.0f} m > {search_radius * 1000:.0f} m)")
         if donor.last_donation_date and donor.last_donation_date > cooldown_gate:
-            reasons.append(f"60-day cooldown")
+            reasons.append(f"{DONATION_DEFERRAL_DAYS}-day cooldown")
 
         verdict = "✓ ELIGIBLE" if not reasons else "✗ " + "; ".join(reasons)
         _dbg(f"  donor user_id={user.user_id} name={user.full_name!r} → {verdict}")

@@ -1,5 +1,5 @@
 """
-IBDMS Backend — FastAPI Application Entry Point  v3.0
+IBDMS Backend — FastAPI Application Entry Point  v4.1
 ======================================================
 Startup order:
   1. Load .env (config.settings — must run before other config reads).
@@ -7,6 +7,18 @@ Startup order:
   3. Run idempotent ALTER TABLE column migrations.
   ...
 """
+
+# ── Force UTF-8 console output ────────────────────────────────────────────────
+# Windows consoles default to cp1252, which raises UnicodeEncodeError on the
+# arrow/check glyphs used in debug prints (and killed the escalation worker
+# thread). Reconfigure to UTF-8 so logging can never crash a worker.
+import sys as _sys
+
+for _stream in (_sys.stdout, _sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 # ── Load environment FIRST ────────────────────────────────────────────────────
 from config import settings as app_settings  # noqa: E402, F401 — triggers load_dotenv
@@ -21,7 +33,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from config.database import Base, engine, SessionLocal
-from models import User, DonorProfile, BloodRequest, DonorMatchResponse  # noqa: F401
+from models import (  # noqa: F401
+    User,
+    DonorProfile,
+    RecipientProfile,
+    BloodRequest,
+    DonorMatchResponse,
+    DonorDonationHistory,
+    RecipientReceiptHistory,
+)
 from routes import (
     auth_routes,
     blood_routes,
@@ -30,6 +50,7 @@ from routes import (
     donor_routes,
     admin_routes,
     ws_routes,
+    recipient_routes,
 )
 from controllers.search_engine import start_escalation_worker
 from controllers.notification_controller import init_notifications
@@ -45,7 +66,7 @@ app = FastAPI(
         "RAG-style AI chatbot · FCM + SMTP notifications · "
         "LAN UDP autodiscovery."
     ),
-    version="3.0.0",
+    version="4.1.0",
 )
 
 app.add_middleware(
@@ -64,6 +85,7 @@ app.include_router(alerts_routes.router)
 app.include_router(chatbot_routes.router)
 app.include_router(donor_routes.router)
 app.include_router(admin_routes.router)
+app.include_router(recipient_routes.router)
 app.include_router(ws_routes.router)
 
 
@@ -88,13 +110,14 @@ def _run_column_migrations() -> None:
         ),
         # v3.0 — Universal user profile columns
         "ALTER TABLE users ADD COLUMN blood_group VARCHAR(5) NULL",
+        # v4.6 — biological sex for sex-specific eligibility questions
+        "ALTER TABLE users ADD COLUMN gender ENUM('Male','Female') NULL",
         "ALTER TABLE users ADD COLUMN google_id VARCHAR(128) NULL",
         "ALTER TABLE users ADD COLUMN fcm_token VARCHAR(512) NULL",
         # Google-only accounts have no password; allow NULL in existing DBs.
         "ALTER TABLE users MODIFY password_hash VARCHAR(255) NULL",
         # Unique index on google_id (fails silently if already exists)
         "CREATE UNIQUE INDEX idx_users_google_id ON users (google_id)",
-        "ALTER TABLE donor_profiles ADD COLUMN lifetime_donations INT NOT NULL DEFAULT 0",
         # v3.1 — Explicit onboarding role selection (no default Donor)
         (
             "ALTER TABLE users MODIFY COLUMN role "
@@ -115,60 +138,201 @@ def _run_column_migrations() -> None:
             "ENUM('FOUND','ACCEPTED','CONTINUED_SEARCH','REJECTED','COMPLETED') "
             "NOT NULL DEFAULT 'FOUND'"
         ),
+        # v4.2 — donor consent: invitations carry a deadline and can EXPIRE
+        (
+            "ALTER TABLE donor_match_responses MODIFY COLUMN status "
+            "ENUM('FOUND','ACCEPTED','CONTINUED_SEARCH','REJECTED','COMPLETED','EXPIRED') "
+            "NOT NULL DEFAULT 'FOUND'"
+        ),
+        "ALTER TABLE donor_match_responses ADD COLUMN expires_at DATETIME NULL",
+        # v4.4 — donation hand-off code (recipient holds it, donor enters it to confirm)
+        "ALTER TABLE donor_match_responses ADD COLUMN donation_code VARCHAR(10) NULL",
+        # Legacy recipient-side backups become normal invitations with a fresh deadline.
+        "UPDATE donor_match_responses SET status='FOUND' WHERE status='CONTINUED_SEARCH'",
+        (
+            "UPDATE donor_match_responses SET expires_at = UTC_TIMESTAMP() + INTERVAL 5 MINUTE "
+            "WHERE status='FOUND' AND expires_at IS NULL"
+        ),
+        # v4.3 — recipient-chosen meeting blood bank
+        "ALTER TABLE blood_requests ADD COLUMN meeting_bank_name VARCHAR(200) NULL",
+        "ALTER TABLE blood_requests ADD COLUMN meeting_bank_lat DECIMAL(10,8) NULL",
+        "ALTER TABLE blood_requests ADD COLUMN meeting_bank_lon DECIMAL(11,8) NULL",
+        # v4.5 — recipient live location while a request is active
+        "ALTER TABLE blood_requests ADD COLUMN recipient_live_lat DECIMAL(10,8) NULL",
+        "ALTER TABLE blood_requests ADD COLUMN recipient_live_lon DECIMAL(11,8) NULL",
+        "ALTER TABLE blood_requests ADD COLUMN recipient_loc_updated_at DATETIME NULL",
     ]
     with engine.connect() as conn:
         for sql in migrations:
             try:
                 conn.execute(text(sql))
                 conn.commit()
-            except Exception:
-                pass  # Column / index already exists.
+            except Exception as exc:
+                conn.rollback()
+                msg = str(exc).lower()
+                if not any(k in msg for k in ("duplicate", "already exists")):
+                    print(f"WARNING:  Migration skipped: {sql[:70]}... -> {exc}")
     print("INFO:     DB migration check complete.")
+
+
+def _migrate_recipient_split() -> None:
+    """
+    One-time normalisation: move requester identity out of blood_requests.recipient_user_id
+    into recipient_profiles, and point blood_requests.recipient_id at it.
+    Safe to run on every start; does nothing once recipient_user_id is gone.
+    """
+    from sqlalchemy import inspect
+
+    cols = {c["name"] for c in inspect(engine).get_columns("blood_requests")}
+    if "recipient_user_id" not in cols:
+        return
+
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT IGNORE INTO recipient_profiles (user_id) "
+            "SELECT DISTINCT recipient_user_id FROM blood_requests"
+        ))
+        conn.execute(text(
+            "INSERT IGNORE INTO recipient_profiles (user_id) "
+            "SELECT user_id FROM users WHERE role = 'Recipient'"
+        ))
+        if "recipient_id" not in cols:
+            conn.execute(text("ALTER TABLE blood_requests ADD COLUMN recipient_id INT NULL"))
+        conn.execute(text(
+            "UPDATE blood_requests b JOIN recipient_profiles r ON r.user_id = b.recipient_user_id "
+            "SET b.recipient_id = r.recipient_id WHERE b.recipient_id IS NULL"
+        ))
+        conn.execute(text("ALTER TABLE blood_requests MODIFY recipient_id INT NOT NULL"))
+        conn.execute(text(
+            "ALTER TABLE blood_requests ADD CONSTRAINT fk_requests_recipient "
+            "FOREIGN KEY (recipient_id) REFERENCES recipient_profiles (recipient_id) ON DELETE CASCADE"
+        ))
+        old_fks = conn.execute(text(
+            "SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'blood_requests' "
+            "AND COLUMN_NAME = 'recipient_user_id' AND REFERENCED_TABLE_NAME IS NOT NULL"
+        )).fetchall()
+        for (name,) in old_fks:
+            conn.execute(text(f"ALTER TABLE blood_requests DROP FOREIGN KEY `{name}`"))
+        conn.execute(text("ALTER TABLE blood_requests DROP COLUMN recipient_user_id"))
+    print("INFO:     recipient_profiles split migration complete.")
+
+
+def _migrate_blood_group_dedupe() -> None:
+    """
+    Normalisation: blood_group is stored once, on users. donor_profiles.blood_group
+    was a duplicate that could drift out of sync. Where the two disagree, the donor
+    value wins (it is the one matching actually used); then the column is dropped.
+    Safe to run on every start; does nothing once the column is gone.
+    """
+    from sqlalchemy import inspect
+
+    insp = inspect(engine)
+    if "blood_group" not in {c["name"] for c in insp.get_columns("donor_profiles")}:
+        return
+
+    with engine.begin() as conn:
+        conn.execute(text(
+            "UPDATE users u JOIN donor_profiles d ON d.user_id = u.user_id "
+            "SET u.blood_group = d.blood_group "
+            "WHERE d.blood_group IS NOT NULL AND (u.blood_group IS NULL OR u.blood_group <> d.blood_group)"
+        ))
+        conn.execute(text("ALTER TABLE donor_profiles DROP COLUMN blood_group"))
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("CREATE INDEX ix_users_blood_group ON users (blood_group)"))
+    except Exception:
+        pass  # index already exists
+    print("INFO:     donor_profiles.blood_group de-duplicated into users.blood_group.")
+
+
+def _migrate_donation_history() -> None:
+    """
+    Normalisation: donation facts live in donor_donation_history /
+    recipient_receipt_history. donor_profiles.last_donation_date and
+    lifetime_donations were stored copies of those facts, so they are
+    back-filled into history and dropped (now derived on read).
+    Safe to run on every start; does nothing once the columns are gone.
+    """
+    from sqlalchemy import inspect
+
+    cols = {c["name"] for c in inspect(engine).get_columns("donor_profiles")}
+    if "last_donation_date" not in cols and "lifetime_donations" not in cols:
+        return
+
+    with engine.begin() as conn:
+        # 1. Completed matches -> both histories (match_id is UNIQUE, so re-runs are no-ops).
+        conn.execute(text(
+            "INSERT IGNORE INTO donor_donation_history (donor_id, match_id, request_id, donated_on, units) "
+            "SELECT d.donor_id, m.match_id, m.request_id, DATE(m.updated_at), 1 "
+            "FROM donor_match_responses m JOIN donor_profiles d ON d.user_id = m.donor_user_id "
+            "WHERE m.status = 'COMPLETED'"
+        ))
+        conn.execute(text(
+            "INSERT IGNORE INTO recipient_receipt_history (recipient_id, match_id, request_id, received_on, units) "
+            "SELECT r.recipient_id, m.match_id, m.request_id, DATE(m.updated_at), 1 "
+            "FROM donor_match_responses m JOIN blood_requests r ON r.request_id = m.request_id "
+            "WHERE m.status = 'COMPLETED'"
+        ))
+        # 2. Donors with a stored last donation but no history row yet.
+        if "last_donation_date" in cols:
+            units_expr = "GREATEST(1, lifetime_donations)" if "lifetime_donations" in cols else "1"
+            conn.execute(text(
+                "INSERT INTO donor_donation_history (donor_id, donated_on, units) "
+                f"SELECT donor_id, last_donation_date, {units_expr} FROM donor_profiles d "
+                "WHERE last_donation_date IS NOT NULL "
+                "AND NOT EXISTS (SELECT 1 FROM donor_donation_history h WHERE h.donor_id = d.donor_id)"
+            ))
+            conn.execute(text("ALTER TABLE donor_profiles DROP COLUMN last_donation_date"))
+        if "lifetime_donations" in cols:
+            conn.execute(text("ALTER TABLE donor_profiles DROP COLUMN lifetime_donations"))
+    print("INFO:     donation history split migration complete.")
 
 
 # ── Admin account seeding ─────────────────────────────────────────────────────
 
 def _seed_admin() -> None:
     """
-    Ensures the master administrator account exists with evaluation credentials.
-    Upserts admin@ibdms.org so testing profiles always work.
+    Ensures the administrator accounts configured in .env exist and can log in.
+    Credentials come only from the environment (never from source code):
+      ADMIN_EMAIL / ADMIN_PASSWORD            primary administrator
+      EVAL_ADMIN_EMAIL / EVAL_ADMIN_PASSWORD  optional second account (demo / evaluation)
     """
     from models.user import User
     from passlib.context import CryptContext
 
-    eval_email = "admin@ibdms.org"
-    eval_password = "Admin@Secure2026"
-    env_email = os.getenv("ADMIN_EMAIL", eval_email)
-    env_password = os.getenv("ADMIN_PASSWORD", eval_password)
+    accounts = [
+        (os.getenv("ADMIN_EMAIL"), os.getenv("ADMIN_PASSWORD"), "System Administrator"),
+        (os.getenv("EVAL_ADMIN_EMAIL"), os.getenv("EVAL_ADMIN_PASSWORD"), "Master Administrator"),
+    ]
+    accounts = [(e.strip().lower(), p, n) for e, p, n in accounts if e and p]
+    if not accounts:
+        print("WARNING:  No admin credentials in .env (ADMIN_EMAIL / ADMIN_PASSWORD) — no admin seeded.")
+        return
 
     pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
     db = SessionLocal()
     try:
-        for email, password, name in [
-            (eval_email, eval_password, "Master Administrator"),
-            (env_email, env_password, "System Administrator"),
-        ]:
-            email = email.strip().lower()
+        for email, password, name in accounts:
             user = db.query(User).filter(User.email == email).first()
-            hashed = pwd_ctx.hash(password)
             if user:
-                user.password_hash = hashed
                 user.role = "Administrator"
-                if name:
-                    user.full_name = name
+                # Re-hash only when the stored hash no longer matches .env.
+                if not user.password_hash or not pwd_ctx.verify(password, user.password_hash):
+                    user.password_hash = pwd_ctx.hash(password)
             else:
                 db.add(
                     User(
                         full_name=name,
                         email=email,
-                        password_hash=hashed,
+                        password_hash=pwd_ctx.hash(password),
                         role="Administrator",
                         phone_number="+92-300-0000000",
                         blood_group="O+",
                     )
                 )
         db.commit()
-        print(f"INFO:     Admin accounts ready: {eval_email} / {env_email}")
+        print("INFO:     Admin accounts ready: " + ", ".join(e for e, _, _ in accounts))
     finally:
         db.close()
 
@@ -197,6 +361,9 @@ def _udp_broadcaster() -> None:
 @app.on_event("startup")
 async def on_startup() -> None:
     _run_column_migrations()
+    _migrate_recipient_split()
+    _migrate_blood_group_dedupe()
+    _migrate_donation_history()
     _seed_admin()
     start_escalation_worker()
     init_notifications()
@@ -216,7 +383,7 @@ async def on_startup() -> None:
 def health_check():
     return {
         "status": "Operational",
-        "system": "IBDMS Backend v4.0",
+        "system": "IBDMS Backend v4.1",
         "public_base_url": app_settings.get_public_base_url(),
         "port": app_settings.PORT,
         "google_oauth_redirect": app_settings.google_oauth_redirect_uri(),
@@ -226,7 +393,7 @@ def health_check():
             "Forgot Password OTP via SMTP",
             "Dual-role entity (request blood + donate)",
             "Haversine matching with bbox pre-filter (5 → 50 km in +5 km steps)",
-            "Two-stage privacy gate (PENDING → ACCEPTED contact reveal)",
+            "Donor-consent gate (FOUND → donor ACCEPTS → contact reveal)",
             "JWT-scoped self-alert prevention",
             "Async SMTP + FCM via BackgroundTasks",
             "In-app alert polling feed",
@@ -252,13 +419,14 @@ def health_check():
             "GET  /api/requests/nearby",
             "GET  /api/alerts/feed",
             "POST /api/alerts/matches/{id}/connect",
-            "POST /api/alerts/matches/{id}/continue-search",
             "POST /api/alerts/matches/{id}/accept",
             "POST /api/alerts/matches/{id}/reject",
             "POST /api/alerts/matches/{id}/complete",
             "GET  /api/alerts/matches/{id}",
             "GET  /api/donor/profile",
             "GET  /api/donor/cooldown",
+            "GET  /api/donor/history",
+            "GET  /api/recipient/history",
             "POST /api/donor/enroll",
             "PUT  /api/donor/availability",
             "POST /api/chatbot/message  ← RAG endpoint",

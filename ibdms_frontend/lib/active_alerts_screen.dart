@@ -4,7 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'api_config.dart';
+import 'utils/distance_format.dart';
 import 'services/live_match_sync.dart';
+import 'services/match_response_service.dart';
+import 'widgets/donor_contact_block.dart';
+import 'widgets/donor_eligibility_form.dart';
 import 'widgets/match_found_overlay.dart';
 
 /// Active Alerts feed — open to ALL authenticated users.
@@ -41,8 +45,9 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   bool _profileChecked = false;
   bool _hasDonorProfile = false;
   bool _enrolling = false;
+  String? _gender; // user's registered sex, drives sex-specific questions
 
-  // ── 60-day cooldown state ─────────────────────────────────────────────────
+  // ── 56-day cooldown state ─────────────────────────────────────────────────
   bool _inCooldown = false;
   int _daysRemaining = 0;
   String _eligibleDate = '';
@@ -58,12 +63,6 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   Position? _position;
   Timer? _refreshTimer;
   final LiveMatchSync _liveSync = LiveMatchSync();
-
-  // ── Enrolment form controllers ─────────────────────────────────────────────
-  final _bloodGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-  String _enrollBloodGroup = 'O+';
-  final _weightCtrl = TextEditingController(text: '65');
-  final _dobCtrl = TextEditingController(text: '1995-01-01');
 
   @override
   void initState() {
@@ -85,8 +84,6 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     WidgetsBinding.instance.removeObserver(this);
     _refreshTimer?.cancel();
     _liveSync.stopPolling();
-    _weightCtrl.dispose();
-    _dobCtrl.dispose();
     super.dispose();
   }
 
@@ -126,9 +123,6 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
       if (!mounted || res.statusCode != 200) return;
 
       final data = json.decode(res.body) as Map<String, dynamic>;
-      final alerts = (data['alerts'] as List? ?? [])
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
       final newAlerts = (data['new_alerts'] as List? ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
@@ -139,19 +133,40 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
           if (alertId != null) _liveSync.markAlertSeen(alertId);
           await MatchFoundOverlay.notifyUser();
           if (!mounted) return;
-          await showDialog<void>(
+          final matchId = alert['match_id'] as int?;
+          final isInvite = alert['status']?.toString() == 'FOUND' && matchId != null;
+          final choice = await showDialog<String>(
             context: context,
+            barrierDismissible: !isInvite,
             builder: (ctx) => AlertDialog(
               title: Text(alert['title']?.toString() ?? 'Urgent request nearby'),
               content: Text(alert['message']?.toString() ?? ''),
               actions: [
+                if (isInvite)
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, 'decline'),
+                    child: const Text('Decline'),
+                  ),
                 TextButton(
                   onPressed: () => Navigator.pop(ctx),
                   child: const Text('View in list'),
                 ),
+                if (isInvite)
+                  ElevatedButton(
+                    onPressed: () => Navigator.pop(ctx, 'accept'),
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.green[700]),
+                    child: const Text('Accept'),
+                  ),
               ],
             ),
           );
+          if (!mounted) return;
+          if (choice == 'accept' && matchId != null) {
+            await _acceptMatch(matchId);
+          } else if (choice == 'decline' && matchId != null) {
+            await _declineMatch(matchId);
+          }
         }
         await _loadAlerts();
       }
@@ -187,16 +202,23 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     try {
       final perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied ||
-          perm == LocationPermission.deniedForever) return;
+          perm == LocationPermission.deniedForever) {
+        return;
+      }
+      // Seed instantly from the last cached fix so the UI isn't blank, but
+      // ALWAYS refine to a fresh reading. A cached fix can be far out of date,
+      // which is what made the donor's location and distance look stale.
       final last = await Geolocator.getLastKnownPosition();
-      if (last != null) { _position = last; return; }
+      if (last != null) _position = last;
       _position = await Geolocator.getCurrentPosition(
-              desiredAccuracy: LocationAccuracy.medium)
+              desiredAccuracy: LocationAccuracy.high)
           .timeout(const Duration(seconds: 8));
-    } catch (_) {}
+    } catch (_) {
+      // Keep the last-known seed if the fresh fix throws or times out.
+    }
   }
 
-  // ── 60-day cooldown check ─────────────────────────────────────────────────
+  // ── 56-day cooldown check ─────────────────────────────────────────────────
 
   Future<void> _checkCooldown() async {
     try {
@@ -230,6 +252,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
         setState(() {
           _hasDonorProfile = data['donor_profile'] != null;
           _profileChecked = true;
+          _gender = data['gender']?.toString();
           if (_hasDonorProfile) {
             final dp = data['donor_profile'] as Map;
             _available = dp['availability_status'] == 'Active';
@@ -246,7 +269,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
 
   // ── Enrol as donor ────────────────────────────────────────────────────────
 
-  Future<void> _submitEnrolment() async {
+  Future<void> _submitEnrolment(Map<String, dynamic> payload) async {
     if (_enrolling) return;
     setState(() => _enrolling = true);
     final lat = _position?.latitude ?? 24.8607;
@@ -260,9 +283,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
               'Authorization': 'Bearer ${widget.token}',
             },
             body: json.encode({
-              'blood_group': _enrollBloodGroup,
-              'weight_kg': double.tryParse(_weightCtrl.text.trim()) ?? 60.0,
-              'dob': _dobCtrl.text.trim(),
+              ...payload,
               'gps_latitude': lat,
               'gps_longitude': lon,
             }),
@@ -270,7 +291,6 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
           .timeout(const Duration(seconds: 12));
       if (!mounted) return;
       if (res.statusCode == 201) {
-        Navigator.pop(context);
         setState(() { _hasDonorProfile = true; _available = true; });
         await _syncDonorLocation();
         _startLiveFeedPolling();
@@ -293,129 +313,12 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     }
   }
 
-  void _showEnrolmentSheet() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (_) => Padding(
-        padding: EdgeInsets.only(
-          left: 20, right: 20, top: 20,
-          bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-        ),
-        child: StatefulBuilder(
-          builder: (ctx, setSheet) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.green[50],
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(Icons.volunteer_activism,
-                        color: Colors.green[700], size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Text('Enrol as Donor Volunteer',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 17)),
-                  ),
-                  IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.pop(context)),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                  'Provide your donor information to join the active matching pool.',
-                  style: TextStyle(fontSize: 12, color: Colors.grey[600])),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                value: _enrollBloodGroup,
-                decoration:
-                    const InputDecoration(labelText: 'Blood Group', border: OutlineInputBorder()),
-                items: _bloodGroups
-                    .map((g) => DropdownMenuItem(value: g, child: Text(g)))
-                    .toList(),
-                onChanged: (v) {
-                  setState(() => _enrollBloodGroup = v!);
-                  setSheet(() {});
-                },
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _weightCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                    labelText: 'Weight (kg)',
-                    border: OutlineInputBorder(),
-                    hintText: 'e.g. 65'),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _dobCtrl,
-                keyboardType: TextInputType.datetime,
-                decoration: const InputDecoration(
-                    labelText: 'Date of Birth (YYYY-MM-DD)',
-                    border: OutlineInputBorder(),
-                    hintText: '1995-06-15'),
-              ),
-              const SizedBox(height: 16),
-              // 7-criterion eligibility reminder
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.blue[50],
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.blue[200]!),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Eligibility Criteria',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                            color: Colors.blue[800])),
-                    const SizedBox(height: 4),
-                    ...[
-                      '✓ Age: 17–65 years',
-                      '✓ Weight: ≥ 50 kg',
-                      '✓ Haemoglobin: ≥ 12.5 g/dL',
-                      '✓ No active infections or chronic conditions',
-                      '✓ 56-day gap since last whole-blood donation',
-                      '✓ No recent tattoos / piercings (< 6 months)',
-                      '✓ Not pregnant or recently post-partum',
-                    ].map((c) => Text(c,
-                        style: TextStyle(
-                            fontSize: 11, color: Colors.blue[700]))),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton.icon(
-                onPressed: _enrolling ? null : _submitEnrolment,
-                style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green[700]),
-                icon: _enrolling
-                    ? const SizedBox(
-                        width: 16, height: 16,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.check),
-                label: Text(_enrolling ? 'Enrolling…' : 'Enrol as Donor'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+  /// Launches the mandatory donor-eligibility questionnaire. The user can only
+  /// join the active matching pool after passing every critical criterion.
+  Future<void> _showEnrolmentSheet() async {
+    final payload = await DonorEligibilityForm.show(context, gender: _gender);
+    if (payload == null || !mounted) return;
+    await _submitEnrolment(payload);
   }
 
   // ── Alerts ────────────────────────────────────────────────────────────────
@@ -503,7 +406,85 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
 
   // ── Build ─────────────────────────────────────────────────────────────────
 
-  // ── 60-day cooldown screen ────────────────────────────────────────────────
+  // ── 56-day cooldown screen ────────────────────────────────────────────────
+
+  /// Plain-language explanation of the 56-day deferral, shown when the donor
+  /// taps "Why 56 days?". Written to reassure, not to lecture.
+  void _showWhy56Dialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Icon(Icons.favorite, color: Colors.orange[700], size: 22),
+            const SizedBox(width: 10),
+            const Expanded(child: Text('Why wait 56 days?')),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'A whole-blood donation is about 450–470 mL — roughly one '
+                'pint. That includes the red blood cells that carry oxygen '
+                'around your body.',
+                style: TextStyle(fontSize: 13.5, color: Colors.grey[800], height: 1.4),
+              ),
+              const SizedBox(height: 12),
+              _whyPoint(Icons.water_drop_outlined,
+                  'Your body replaces the fluid within a day or two.'),
+              _whyPoint(Icons.favorite_border,
+                  'Rebuilding red blood cells and restoring your iron '
+                  '(haemoglobin) stores takes about 8 weeks.'),
+              _whyPoint(Icons.verified_outlined,
+                  'Waiting the full 56 days keeps donating safe for you and '
+                  'keeps your blood healthy for the patient who receives it.'),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.orange[50],
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.orange[200]!),
+                ),
+                child: Text(
+                  'This 56-day (8-week) interval follows the guidance used by '
+                  'blood services worldwide, including the WHO and the Red Cross.',
+                  style: TextStyle(
+                      fontSize: 12.5, color: Colors.orange[900], height: 1.4),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Got it'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _whyPoint(IconData icon, String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 18, color: Colors.red[700]),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(text,
+                  style: TextStyle(
+                      fontSize: 13, color: Colors.grey[800], height: 1.35)),
+            ),
+          ],
+        ),
+      );
 
   Widget _buildCooldownScreen() {
     return Center(
@@ -556,7 +537,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
             ),
             const SizedBox(height: 16),
             Text(
-              'To protect your health, the 60-day recovery period must complete '
+              'To protect your health, the 56-day recovery period must complete '
               'before your next whole-blood donation.',
               style: TextStyle(fontSize: 12, color: Colors.grey[600]),
               textAlign: TextAlign.center,
@@ -573,14 +554,14 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
             ],
             const SizedBox(height: 24),
             OutlinedButton.icon(
-              onPressed: () {},
+              onPressed: _showWhy56Dialog,
               icon: const Icon(Icons.info_outline, size: 16),
-              label: const Text('Why 60 days?'),
+              label: const Text('Why 56 days?'),
             ),
             const SizedBox(height: 8),
             Text(
-              'Whole blood replenishment takes 56–60 days. '
-              'Iron stores and haemoglobin need this full cycle to recover.',
+              'Whole blood replenishment takes about 56 days. Iron stores and '
+              'haemoglobin need this full cycle to recover.',
               style: TextStyle(fontSize: 11, color: Colors.grey[500]),
               textAlign: TextAlign.center,
             ),
@@ -822,8 +803,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   Widget _buildAlertCard(Map<String, dynamic> alert) {
     final bloodGroup = alert['blood_group_needed']?.toString() ?? '?';
     final urgency = alert['urgency_level']?.toString() ?? 'Low';
-    final distance =
-        (alert['distance_km'] as num?)?.toStringAsFixed(1) ?? '—';
+    final distance = formatDistance(alert['distance_km'] as num?);
     final location =
         alert['location_hint']?.toString() ?? 'Karachi, Pakistan';
     final time = _timeAgo(alert['created_at']?.toString());
@@ -876,7 +856,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
                     const SizedBox(height: 3),
                     Row(children: [
                       Text(
-                        '$bloodGroup  •  $distance km away  •  ',
+                        '$bloodGroup  •  $distance away  •  ',
                         style:
                             TextStyle(fontSize: 11, color: Colors.grey[600]),
                       ),
@@ -891,7 +871,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
                       Icon(Icons.radar, size: 11, color: Colors.blue[400]),
                       const SizedBox(width: 3),
                       Text(
-                        'Search radius: ${searchRadius} km  •  '
+                        'Search radius: $searchRadius km  •  '
                         '${alertStatus == 'Pending' ? 'Awaiting response' : alertStatus}',
                         style: TextStyle(
                             fontSize: 10, color: Colors.grey[500]),
@@ -908,13 +888,253 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     );
   }
 
+  // ── Donor consent: accept / decline ───────────────────────────────────────
+
+  bool _responding = false;
+
+  Future<void> _acceptMatch(int matchId) async {
+    if (_responding) return;
+    _responding = true;
+    final res = await MatchResponseService.accept(widget.token, matchId);
+    _responding = false;
+    if (!mounted) return;
+    await _loadAlerts();
+    if (!mounted) return;
+    final contact = res.data['recipient_contact'];
+    if (res.ok && contact is Map) {
+      await _showRecipientContactSheet(
+          Map<String, dynamic>.from(contact), matchId);
+    } else {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(res.message)));
+    }
+  }
+
+  /// Donor proactively volunteers for a request they haven't been invited to.
+  /// On success the backend creates + accepts the match and returns the
+  /// recipient's contact, so we show the same contact sheet as a normal accept.
+  Future<void> _volunteerForRequest(int requestId) async {
+    if (_responding) return;
+    _responding = true;
+    final res = await MatchResponseService.volunteer(widget.token, requestId);
+    _responding = false;
+    if (!mounted) return;
+    await _loadAlerts();
+    if (!mounted) return;
+    final contact = res.data['recipient_contact'];
+    if (res.ok && contact is Map) {
+      await _showRecipientContactSheet(
+          Map<String, dynamic>.from(contact),
+          res.data['match_id'] as int? ?? 0);
+    } else {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(res.message)));
+    }
+  }
+
+  Future<void> _declineMatch(int matchId) async {
+    if (_responding) return;
+    _responding = true;
+    final res = await MatchResponseService.decline(widget.token, matchId);
+    _responding = false;
+    if (!mounted) return;
+    await _loadAlerts();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(res.message)));
+  }
+
+  Future<void> _viewRecipientContact(int matchId) async {
+    final res = await MatchResponseService.detail(widget.token, matchId);
+    if (!mounted) return;
+    final contact = res.data['recipient_contact'];
+    if (res.ok && contact is Map) {
+      await _showRecipientContactSheet(
+        Map<String, dynamic>.from(contact),
+        matchId,
+        completed: res.data['status']?.toString() == 'COMPLETED',
+      );
+    } else {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(res.message)));
+    }
+  }
+
+  /// Donor confirms the donation by entering the code the recipient read to
+  /// them. Returns null on success (records history, starts the 56-day rest) or
+  /// an error message so the entry dialog can let them try again.
+  Future<String?> _verifyDonationDonor(int matchId, String code) async {
+    final res =
+        await MatchResponseService.verifyDonation(widget.token, matchId, code);
+    if (!mounted) return res.ok ? null : res.message;
+    if (res.ok) {
+      await _loadAlerts();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(res.message)));
+      }
+      return null;
+    }
+    return res.message;
+  }
+
+  Future<void> _showRecipientContactSheet(
+    Map<String, dynamic> contact,
+    int matchId, {
+    bool completed = false,
+  }) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+            20, 16, 20, 24 + MediaQuery.of(ctx).viewInsets.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Thank you for helping!',
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: Colors.green[800],
+                  ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${contact['blood_group'] ?? ''} blood needed · '
+              '${contact['units_required'] ?? '?'} unit(s)',
+              style: TextStyle(color: Colors.grey[700]),
+            ),
+            const SizedBox(height: 12),
+            DonorContactBlock(
+              authorized: contact,
+              title: 'Recipient contact',
+              showDirections: true,
+              completed: completed,
+              onVerifyDonation: (code) =>
+                  _verifyDonationDonor(matchId, code),
+              onConfirmed: () {
+                if (ctx.mounted) Navigator.of(ctx).pop();
+              },
+            ),
+          ],
+        ),
+        ),
+      ),
+    );
+  }
+
+  Widget _matchActions(Map<String, dynamic> alert, BuildContext sheetCtx) {
+    final matchId = alert['match_id'] as int?;
+    final matchStatus = alert['match_status']?.toString();
+    final secs = alert['respond_seconds_left'] as int?;
+
+    if (matchId != null && matchStatus == 'FOUND' && (secs ?? 1) > 0) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (secs != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                'Please respond within ${formatCountdown(secs)}',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: Colors.orange[800], fontWeight: FontWeight.w600),
+              ),
+            ),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () {
+                  Navigator.pop(sheetCtx);
+                  _declineMatch(matchId);
+                },
+                child: const Text('Decline'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: ElevatedButton.icon(
+                onPressed: () {
+                  Navigator.pop(sheetCtx);
+                  _acceptMatch(matchId);
+                },
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.green[700]),
+                icon: const Icon(Icons.volunteer_activism),
+                label: const Text('Accept'),
+              ),
+            ),
+          ]),
+        ],
+      );
+    }
+    if (matchId != null &&
+        (matchStatus == 'ACCEPTED' || matchStatus == 'COMPLETED')) {
+      return ElevatedButton.icon(
+        onPressed: () {
+          Navigator.pop(sheetCtx);
+          _viewRecipientContact(matchId);
+        },
+        style: ElevatedButton.styleFrom(backgroundColor: Colors.green[700]),
+        icon: const Icon(Icons.contact_phone),
+        label: const Text('View recipient contact'),
+      );
+    }
+    final ended = matchStatus == 'REJECTED' ||
+        matchStatus == 'EXPIRED' ||
+        (matchStatus == 'FOUND' && (secs ?? 1) <= 0);
+
+    // Not yet invited (or a prior invite lapsed): let an available donor
+    // proactively volunteer, as long as the request itself is still open.
+    final requestId = alert['request_id'] as int?;
+    final requestOpen = (alert['status']?.toString() ?? 'Pending') == 'Pending';
+    if (!ended && requestId != null && requestOpen) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ElevatedButton.icon(
+            onPressed: () {
+              Navigator.pop(sheetCtx);
+              _volunteerForRequest(requestId);
+            },
+            style:
+                ElevatedButton.styleFrom(backgroundColor: Colors.green[700]),
+            icon: const Icon(Icons.volunteer_activism),
+            label: const Text('Volunteer to Donate'),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Or wait to be invited automatically if the engine matches you.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.grey[600], fontSize: 12),
+          ),
+        ],
+      );
+    }
+
+    return Text(
+      ended
+          ? 'This invitation has ended.'
+          : 'You will be invited to donate if you are matched with this request.',
+      textAlign: TextAlign.center,
+      style: TextStyle(color: Colors.grey[600], fontSize: 13),
+    );
+  }
+
   void _showAlertDetail(Map<String, dynamic> alert) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (_) {
+      builder: (sheetCtx) {
         final urgency = alert['urgency_level']?.toString() ?? 'Low';
         final color = _urgencyColor(urgency);
         return Padding(
@@ -954,7 +1174,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
               _detailRow(Icons.location_on_outlined, 'Location',
                   alert['location_hint']?.toString() ?? 'N/A'),
               _detailRow(Icons.straighten, 'Distance',
-                  '${(alert['distance_km'] as num?)?.toStringAsFixed(1) ?? '—'} km'),
+                  formatDistance(alert['distance_km'] as num?)),
               _detailRow(Icons.bloodtype, 'Units Needed',
                   '${alert['units_required'] ?? '?'}'),
               _detailRow(Icons.radar, 'Search Radius',
@@ -963,18 +1183,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
                   _timeAgo(alert['created_at']?.toString())),
               const SizedBox(height: 20),
               if (_hasDonorProfile)
-                ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                        content: Text(
-                            'Response acknowledged. Contact the recipient directly.')));
-                  },
-                  style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.green[700]),
-                  icon: const Icon(Icons.volunteer_activism),
-                  label: const Text('Respond to Request'),
-                )
+                _matchActions(alert, sheetCtx)
               else
                 ElevatedButton.icon(
                   onPressed: _showEnrolmentSheet,

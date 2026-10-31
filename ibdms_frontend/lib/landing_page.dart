@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'web_login_screen.dart';
 import 'web_signup_screen.dart';
+import 'widgets/chat_widget.dart';
 
 // ── Brand constants ──────────────────────────────────────────────────────────
 const _red = Color(0xFFDC2626);
@@ -71,7 +72,10 @@ class _LandingPageState extends State<LandingPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _white,
-      body: Column(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+      Column(
         children: [
           _Navbar(
             onSignIn: _goLogin,
@@ -94,6 +98,9 @@ class _LandingPageState extends State<LandingPage> {
               ),
             ),
           ),
+        ],
+      ),
+          const ChatWidgetOverlay(bottomOffset: 24),
         ],
       ),
     );
@@ -641,14 +648,14 @@ class _FeatureCardState extends State<_FeatureCard> {
           boxShadow: _hovered
               ? [
                   BoxShadow(
-                    color: _red.withOpacity(0.10),
+                    color: _red.withValues(alpha: 0.10),
                     blurRadius: 20,
                     offset: const Offset(0, 4),
                   )
                 ]
               : [
                   BoxShadow(
-                    color: Colors.black.withOpacity(0.04),
+                    color: Colors.black.withValues(alpha: 0.04),
                     blurRadius: 8,
                     offset: const Offset(0, 2),
                   )
@@ -830,7 +837,7 @@ class _EligibilitySectionState extends State<_EligibilitySection> {
                               boxShadow: isSelected
                                   ? [
                                       BoxShadow(
-                                        color: _red.withOpacity(0.25),
+                                        color: _red.withValues(alpha: 0.25),
                                         blurRadius: 12,
                                         offset: const Offset(0, 3),
                                       )
@@ -903,7 +910,7 @@ class _EligibilitySectionState extends State<_EligibilitySection> {
                           'Tap a blood type above to see compatibility',
                           style: TextStyle(
                             fontSize: 14,
-                            color: _slate500.withOpacity(0.7),
+                            color: _slate500.withValues(alpha: 0.7),
                             fontStyle: FontStyle.italic,
                           ),
                         ),
@@ -957,9 +964,9 @@ class _CompatBlock extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 7),
                     decoration: BoxDecoration(
-                      color: color.withOpacity(0.08),
+                      color: color.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: color.withOpacity(0.25)),
+                      border: Border.all(color: color.withValues(alpha: 0.25)),
                     ),
                     child: Text(
                       t,
@@ -1081,7 +1088,7 @@ class _AppCard extends StatelessWidget {
         border: Border.all(color: const Color(0xFFE2E8F0)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 20,
             offset: const Offset(0, 4),
           )
@@ -1331,7 +1338,7 @@ class _Footer extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    '© 2026 IBDMS — Intelligent Blood Donor Management System. All rights reserved.',
+                    '© 2026 IBDMS — Intelligent Blood Donation Management System. All rights reserved.',
                     style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                   ),
                   TextButton(

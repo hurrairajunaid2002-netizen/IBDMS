@@ -16,6 +16,24 @@ DB_NAME = os.getenv("DB_NAME", "ibdms_db")
 
 DATABASE_URL = f"mysql+pymysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}/{DB_NAME}"
 
+def _ensure_database() -> None:
+    """Create the MySQL database on first run so a fresh XAMPP install just works."""
+    import pymysql
+
+    conn = pymysql.connect(host=DB_HOST, user=DB_USER, password=DB_PASSWORD)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"CREATE DATABASE IF NOT EXISTS `{DB_NAME}` "
+                "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+_ensure_database()
+
 engine = create_engine(
     DATABASE_URL, 
     pool_size=20,         # Keeps up to 20 database connections warm for concurrent performance

@@ -1,69 +1,39 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import '../api_config.dart';
+
+import '../services/match_response_service.dart';
+import '../utils/distance_format.dart';
+import 'donor_contact_block.dart';
 
 const _red = Color(0xFFB71C1C);
 const _redLight = Color(0xFFFEE2E2);
 
-/// Recipient decision card — Connect vs Keep Searching.
+/// Recipient-side status of a matched donor.
+///
+/// FOUND    -> waiting for the donor to accept (no action for the recipient).
+/// ACCEPTED -> donor agreed; contact details are shown.
 class MatchDecisionCard extends StatelessWidget {
   final Map<String, dynamic> match;
-  final String token;
-  final bool busy;
-  final VoidCallback? onConnect;
-  final VoidCallback? onContinueSearch;
   final Map<String, dynamic>? authorized;
+
+  /// Called when the recipient taps "Mark donation complete" (receives the match id).
+  final void Function(int matchId)? onMarkComplete;
 
   const MatchDecisionCard({
     super.key,
     required this.match,
-    required this.token,
-    this.busy = false,
-    this.onConnect,
-    this.onContinueSearch,
     this.authorized,
+    this.onMarkComplete,
   });
-
-  static Future<Map<String, dynamic>?> connect({
-    required String token,
-    required int matchId,
-  }) async {
-    final res = await http
-        .post(
-          Uri.parse('${ApiConfig.baseUrl}/api/alerts/matches/$matchId/connect'),
-          headers: ApiConfig.authHeaders(token),
-        )
-        .timeout(const Duration(seconds: 12));
-    if (res.statusCode == 200) {
-      return json.decode(res.body) as Map<String, dynamic>;
-    }
-    return null;
-  }
-
-  static Future<Map<String, dynamic>?> continueSearch({
-    required String token,
-    required int matchId,
-  }) async {
-    final res = await http.post(
-      Uri.parse(
-          '${ApiConfig.baseUrl}/api/alerts/matches/$matchId/continue-search'),
-      headers: ApiConfig.authHeaders(token),
-    ).timeout(const Duration(seconds: 12));
-    if (res.statusCode == 200) {
-      return json.decode(res.body) as Map<String, dynamic>;
-    }
-    return null;
-  }
 
   @override
   Widget build(BuildContext context) {
     final alias = match['donor_alias']?.toString() ?? 'Compatible Donor';
     final blood = match['blood_group']?.toString() ?? '—';
     final distLabel = match['distance_label']?.toString() ??
-        '${match['distance_km'] ?? '—'} km away';
+        formatDistance(match['distance_km'] as num?, away: true);
     final status = match['status']?.toString() ?? 'FOUND';
-    final showActions = status == 'FOUND' && authorized == null;
+    final accepted = status == 'ACCEPTED' || status == 'COMPLETED';
+    final secondsLeft = match['respond_seconds_left'] as int?;
 
     return Material(
       elevation: 6,
@@ -84,10 +54,13 @@ class MatchDecisionCard extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: _redLight,
+                    color: accepted ? Colors.green[50] : _redLight,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(Icons.volunteer_activism, color: _red),
+                  child: Icon(
+                    accepted ? Icons.check_circle : Icons.hourglass_top,
+                    color: accepted ? Colors.green[700] : _red,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -95,7 +68,9 @@ class MatchDecisionCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Matching donor found!',
+                        accepted
+                            ? 'Donor accepted!'
+                            : 'Donor found — waiting for reply',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 15,
@@ -103,8 +78,13 @@ class MatchDecisionCard extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        distLabel,
-                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                        accepted
+                            ? distLabel
+                            : secondsLeft != null
+                                ? '$distLabel · ${formatCountdown(secondsLeft)} left to respond'
+                                : distLabel,
+                        style:
+                            TextStyle(fontSize: 12, color: Colors.grey[600]),
                       ),
                     ],
                   ),
@@ -117,26 +97,7 @@ class MatchDecisionCard extends StatelessWidget {
             _infoRow(Icons.bloodtype, 'Blood type', blood),
             const SizedBox(height: 6),
             _infoRow(Icons.place_outlined, 'Distance', distLabel),
-            if (authorized != null) ...[
-              const Divider(height: 20),
-              Text(
-                'Contact unlocked',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: Colors.green[800],
-                  fontSize: 13,
-                ),
-              ),
-              const SizedBox(height: 8),
-              _infoRow(
-                Icons.phone_outlined,
-                'Phone',
-                authorized!['phone']?.toString() ??
-                    authorized!['full_name']?.toString() ??
-                    'See app',
-              ),
-            ],
-            if (status == 'CONTINUED_SEARCH') ...[
+            if (!accepted) ...[
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(10),
@@ -145,55 +106,24 @@ class MatchDecisionCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  'Saved as backup — search continues for more donors.',
+                  'Contact details unlock when the donor accepts. '
+                  'We keep searching in the meantime.',
                   style: TextStyle(fontSize: 12, color: Colors.blue[900]),
                 ),
               ),
             ],
-            if (showActions) ...[
-              const SizedBox(height: 16),
-              SizedBox(
-                height: 46,
-                child: ElevatedButton.icon(
-                  onPressed: busy ? null : onConnect,
-                  icon: busy
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.connect_without_contact, size: 20),
-                  label: const Text(
-                    'Connect & Contact Now',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _red,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                height: 44,
-                child: OutlinedButton.icon(
-                  onPressed: busy ? null : onContinueSearch,
-                  icon: const Icon(Icons.search, size: 18),
-                  label: const Text('Keep Looking for Backups'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: _red,
-                    side: const BorderSide(color: _red),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
+            if (accepted && authorized != null) ...[
+              const Divider(height: 20),
+              DonorContactBlock(
+                authorized: authorized!,
+                title: 'Donor contact',
+                completed: status == 'COMPLETED',
+                onMarkComplete: (onMarkComplete == null || status == 'COMPLETED')
+                    ? null
+                    : () {
+                        final id = match['match_id'] as int?;
+                        if (id != null) onMarkComplete!(id);
+                      },
               ),
             ],
           ],
@@ -205,14 +135,14 @@ class MatchDecisionCard extends StatelessWidget {
   Widget _infoRow(IconData icon, String label, String value) {
     return Row(
       children: [
-        Icon(icon, size: 16, color: Colors.grey[600]),
-        const SizedBox(width: 8),
-        Text('$label: ', style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+        Icon(icon, size: 18, color: Colors.grey[600]),
+        const SizedBox(width: 10),
+        Text('$label: ',
+            style: TextStyle(fontSize: 13, color: Colors.grey[600])),
         Expanded(
-          child: Text(
-            value,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
+          child: Text(value,
+              style:
+                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
         ),
       ],
     );

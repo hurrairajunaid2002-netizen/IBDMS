@@ -36,17 +36,21 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   static const int _totalSteps = 5;
 
   // ── Quick-reply chips shown in idle mode ──────────────────────────────────
+  // A mix of how-to-use-IBDMS topics and health/eligibility topics, so the
+  // assistant is useful for both using the app and donation questions.
   static const _quickReplies = [
+    ('How do I request blood?', Icons.emergency_outlined),
+    ('How do I become a donor?', Icons.volunteer_activism_outlined),
+    ('How does donor matching work?', Icons.hub_outlined),
+    ('Is my contact number private?', Icons.lock_outline),
+    ('Show my request status', Icons.assignment_outlined),
+    ('When can I donate again?', Icons.event_available_outlined),
     ('How often can I donate?', Icons.schedule),
-    ('Weight requirement', Icons.monitor_weight_outlined),
-    ('Age requirement', Icons.cake_outlined),
     ('Blood type compatibility', Icons.bloodtype_outlined),
     ('What are the eligibility criteria?', Icons.checklist_outlined),
     ('Medication & drug deferral', Icons.medication_outlined),
-    ('COVID-19 & vaccination', Icons.vaccines_outlined),
-    ('Benefits of donating', Icons.favorite_border),
     ('Post-donation care', Icons.healing_outlined),
-    ('Platelet & plasma donation', Icons.science_outlined),
+    ('COVID-19 & vaccination', Icons.vaccines_outlined),
   ];
 
   @override
@@ -66,10 +70,11 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   void _showWelcome() {
     _messages.clear();
     _addBot(
-      'Hello! 👋 I am your **IBDMS AI Health Assistant**.\n\n'
-      'I can help with blood donation eligibility, health conditions, '
-      'medications, post-donation care, blood type compatibility, and much more.\n\n'
-      'Tap a quick topic below or type your question freely. '
+      'Hello! 👋 I am your **IBDMS Assistant**.\n\n'
+      'I can help you **use the app** — requesting blood, becoming a donor, how '
+      'matching and privacy work, your requests and history — and answer '
+      '**blood-donation & eligibility** questions.\n\n'
+      'Tap a topic below or type your question. '
       'For a step-by-step personal eligibility check, tap '
       '**Start Eligibility Check**.',
       isIntro: true,
@@ -254,12 +259,15 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   Future<void> _queryBackend(String message) async {
     setState(() => _botTyping = true);
     try {
-      final uri = Uri.parse(
-          '${ApiConfig.baseUrl}/api/chatbot/query'
-          '?user_message=${Uri.encodeComponent(message)}');
+      // POST with the auth token so the assistant can also answer questions
+      // about the signed-in user's own requests, eligibility and history.
       final res = await http
-          .get(uri)
-          .timeout(const Duration(seconds: 10));
+          .post(
+            Uri.parse('${ApiConfig.baseUrl}/api/chatbot/message'),
+            headers: ApiConfig.authHeaders(widget.token),
+            body: json.encode({'message': message}),
+          )
+          .timeout(const Duration(seconds: 12));
       if (!mounted) return;
       if (res.statusCode == 200) {
         final data = json.decode(res.body);
@@ -459,7 +467,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _quickReplies.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (_, i) {
                 final (label, icon) = _quickReplies[i];
                 return ActionChip(
@@ -736,7 +744,7 @@ class _BouncingDotState extends State<_BouncingDot>
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: _anim,
-      builder: (_, __) => Transform.translate(
+      builder: (_, _) => Transform.translate(
         offset: Offset(0, _anim.value),
         child: Container(
           width: 8,

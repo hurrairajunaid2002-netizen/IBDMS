@@ -247,6 +247,42 @@ def send_forgot_password_email(to: str, user_name: str, otp: str) -> None:
     send_email(to, subject, _email_shell("Password reset code", body), text_body=text)
 
 
+def send_donation_code_email(
+    to: str,
+    recipient_name: str,
+    donor_name: str,
+    blood_group: str,
+    code: str,
+) -> None:
+    """Emails the recipient the one-time code they read to the donor at hand-off."""
+    safe_recipient = html_escape(recipient_name)
+    safe_donor = html_escape(donor_name)
+    subject = "Your IBDMS donation confirmation code"
+    body = f"""
+      <p style="margin:0 0 12px;color:#333;">Hello {safe_recipient},</p>
+      <p style="margin:0 0 16px;color:#333;">
+        <strong>{safe_donor}</strong> has agreed to donate
+        <strong>{html_escape(blood_group)}</strong> blood for your request.
+      </p>
+      <p style="margin:0 0 8px;color:#333;">
+        When you meet, give the donor this confirmation code so they can verify
+        the donation in the app:
+      </p>
+      <p style="margin:0 0 16px;font-size:30px;font-weight:bold;letter-spacing:8px;color:#B71C1C;">{html_escape(code)}</p>
+      <p style="margin:0;color:#777;font-size:13px;">
+        Share it only with this donor, and only at the time of donation.
+      </p>
+    """
+    text = (
+        f"Hello {recipient_name},\n\n"
+        f"{donor_name} has agreed to donate {blood_group} blood for your request.\n\n"
+        f"Give the donor this confirmation code at the meeting point so they can "
+        f"verify the donation in the app:\n\n    {code}\n\n"
+        "Share it only with this donor, and only at the time of donation.\n"
+    )
+    send_email(to, subject, _email_shell("Donation confirmation code", body), text_body=text)
+
+
 def notify_dual_match_found(
     recipient_token: Optional[str],
     donor_token: Optional[str],

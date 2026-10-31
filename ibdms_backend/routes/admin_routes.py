@@ -102,10 +102,7 @@ def _next_eligible(donor: DonorProfile) -> Optional[str]:
 
 
 def _lifetime_donations(donor: DonorProfile) -> int:
-    stored = getattr(donor, "lifetime_donations", None)
-    if stored is not None and stored > 0:
-        return int(stored)
-    return 1 if donor.last_donation_date else 0
+    return int(donor.lifetime_donations or 0)
 
 
 # ── System Statistics ─────────────────────────────────────────────────────────
@@ -439,8 +436,6 @@ def override_user(
     if payload.blood_group:
         bg = payload.blood_group.upper()
         user.blood_group = bg
-        if donor:
-            donor.blood_group = bg
 
     if donor:
         if payload.gps_latitude is not None:

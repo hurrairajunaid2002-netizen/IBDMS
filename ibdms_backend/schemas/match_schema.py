@@ -11,7 +11,8 @@ class DiscoveryDonorDTO(BaseModel):
     distance_km: float
     distance_label: str = ""
     status: str = "FOUND"
-    requires_decision: bool = True
+    requires_decision: bool = False
+    respond_seconds_left: Optional[int] = None
 
 
 class MatchOverviewDTO(BaseModel):
@@ -24,7 +25,8 @@ class MatchOverviewDTO(BaseModel):
     distance_km: float
     distance_label: str
     status: str
-    requires_decision: bool = True
+    requires_decision: bool = False
+    respond_seconds_left: Optional[int] = None
 
 
 class AuthorizedDonorDTO(BaseModel):
@@ -38,8 +40,19 @@ class AuthorizedDonorDTO(BaseModel):
     full_name: str
     phone: Optional[str] = None
     email: Optional[str] = None
+    # Patient / request location (used by the donor for directions to the patient).
     request_latitude: Optional[float] = None
     request_longitude: Optional[float] = None
+    # Donor's current location (used by the recipient for directions to the donor).
+    donor_latitude: Optional[float] = None
+    donor_longitude: Optional[float] = None
+    # Agreed meeting blood bank (shown to both sides for directions).
+    meeting_bank_name: Optional[str] = None
+    meeting_bank_lat: Optional[float] = None
+    meeting_bank_lon: Optional[float] = None
+    # Hand-off verification code — shown ONLY to the recipient, who reads it to
+    # the donor at the meeting point. Never included in the donor-facing payload.
+    donation_code: Optional[str] = None
 
 
 class DiscoveryRequestDTO(BaseModel):
@@ -54,6 +67,7 @@ class DiscoveryRequestDTO(BaseModel):
     status: str
     match_id: Optional[int] = None
     match_status: Optional[str] = None
+    respond_seconds_left: Optional[int] = None
 
 
 class BloodRequestStatusDTO(BaseModel):
@@ -101,6 +115,7 @@ class AlertFeedItemDTO(BaseModel):
     status: str
     blood_group: Optional[str] = None
     distance_km: Optional[float] = None
+    respond_seconds_left: Optional[int] = None
     created_at: Optional[str] = None
     payload: Optional[dict] = None
 
@@ -129,3 +144,9 @@ class NearbyRequestsDTO(BaseModel):
 
 class MatchActionSchema(BaseModel):
     note: Optional[str] = Field(None, max_length=500)
+
+
+class VerifyDonationSchema(BaseModel):
+    """Donor submits the code the recipient gave them at the meeting point."""
+
+    code: str = Field(min_length=4, max_length=10)

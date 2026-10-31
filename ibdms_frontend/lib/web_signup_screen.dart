@@ -26,6 +26,7 @@ class _WebSignupScreenState extends State<WebSignupScreen> {
   final _confirmCtrl = TextEditingController();
 
   String _bloodGroup = 'O+';
+  String? _gender; // 'Male' or 'Female'
   bool _loading = false;
   bool _obscurePass = true;
   bool _obscureConfirm = true;
@@ -44,6 +45,10 @@ class _WebSignupScreenState extends State<WebSignupScreen> {
 
   Future<void> _register() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_gender == null) {
+      setState(() => _error = 'Please select your sex.');
+      return;
+    }
     setState(() { _loading = true; _error = null; _success = null; });
     try {
       final res = await http.post(
@@ -55,6 +60,7 @@ class _WebSignupScreenState extends State<WebSignupScreen> {
           'phone_number': _phoneCtrl.text.trim(),
           'password': _passCtrl.text,
           'blood_group': _bloodGroup,
+          'gender': _gender,
         }),
       ).timeout(const Duration(seconds: 15));
       if (!mounted) return;
@@ -116,7 +122,7 @@ class _DesktopLayout extends StatelessWidget {
                   child: Row(children: [
                     const Icon(Icons.arrow_back_ios, color: Colors.white54, size: 14),
                     const SizedBox(width: 4),
-                    Text('Back', style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 13)),
+                    Text('Back', style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 13)),
                   ]),
                 ),
                 const Spacer(),
@@ -143,7 +149,7 @@ class _DesktopLayout extends StatelessWidget {
                 const SizedBox(height: 20),
                 Text(
                   'Register once. Save lives forever.\nYour blood type profile activates automatic emergency matching.',
-                  style: TextStyle(fontSize: 14, color: Colors.white.withOpacity(0.75), height: 1.65),
+                  style: TextStyle(fontSize: 14, color: Colors.white.withValues(alpha: 0.75), height: 1.65),
                 ),
                 const SizedBox(height: 48),
                 ...[
@@ -156,9 +162,9 @@ class _DesktopLayout extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.08),
+                    color: Colors.white.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white.withOpacity(0.12)),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
                   ),
                   child: Row(children: [
                     const Icon(Icons.shield_outlined, color: Colors.white70, size: 20),
@@ -166,7 +172,7 @@ class _DesktopLayout extends StatelessWidget {
                     Expanded(
                       child: Text(
                         'Your data is protected. We never share personal information without consent.',
-                        style: TextStyle(fontSize: 12, color: Colors.white.withOpacity(0.7), height: 1.5),
+                        style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.7), height: 1.5),
                       ),
                     ),
                   ]),
@@ -211,12 +217,12 @@ class _BenefitRow extends StatelessWidget {
         Container(
           width: 28, height: 28,
           decoration: BoxDecoration(
-            color: _red.withOpacity(0.25), borderRadius: BorderRadius.circular(7),
+            color: _red.withValues(alpha: 0.25), borderRadius: BorderRadius.circular(7),
           ),
           child: Icon(icon, color: Colors.white, size: 15),
         ),
         const SizedBox(width: 12),
-        Text(text, style: TextStyle(fontSize: 13, color: Colors.white.withOpacity(0.85))),
+        Text(text, style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.85))),
       ]),
     );
   }
@@ -347,6 +353,41 @@ class _SignupForm extends StatelessWidget {
           ),
           const SizedBox(height: 14),
 
+          // Sex
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Sex',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _slate700)),
+              const SizedBox(height: 8),
+              Row(
+                children: ['Male', 'Female'].map((g) {
+                  final sel = state._gender == g;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: GestureDetector(
+                      onTap: () => state.setState(() => state._gender = g),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 150),
+                        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: sel ? _red : const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: sel ? _red : const Color(0xFFE2E8F0)),
+                        ),
+                        child: Text(g,
+                            style: TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w700,
+                                color: sel ? Colors.white : _slate700)),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
           // Password row
           LayoutBuilder(builder: (context, constraints) {
             if (constraints.maxWidth > 400) {
@@ -432,7 +473,7 @@ class _SignupForm extends StatelessWidget {
           Text(
             'By creating an account you agree to our Terms of Service and Privacy Policy.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11, color: _slate500.withOpacity(0.8)),
+            style: TextStyle(fontSize: 11, color: _slate500.withValues(alpha: 0.8)),
           ),
         ],
       ),

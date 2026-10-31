@@ -15,12 +15,16 @@ class User(Base):
         default="Unassigned",
     )
     phone_number = Column(String(20), nullable=False)
+    # Biological sex — drives sex-specific donor-eligibility questions
+    # (pregnancy / breastfeeding apply to female donors only). Nullable so
+    # accounts created before this field, and Google sign-ups, still load.
+    gender = Column(Enum("Male", "Female"), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
 
     # ── Universal profile fields (added v2.0) ─────────────────────────────────
     # blood_group: every user must declare their blood group at signup so
     #              both donation and request operations are immediately available.
-    blood_group = Column(String(5), nullable=True)
+    blood_group = Column(String(5), nullable=True, index=True)
 
     # google_id: populated when the account was created or linked via Google Sign-In.
     google_id = Column(String(128), nullable=True, unique=True)

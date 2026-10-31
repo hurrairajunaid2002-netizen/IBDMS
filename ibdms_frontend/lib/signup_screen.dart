@@ -27,6 +27,7 @@ class _SignupScreenState extends State<SignupScreen> {
   final _weightCtrl = TextEditingController();
 
   String _selectedBloodGroup = 'O+';
+  String? _selectedGender; // 'Male' or 'Female'
   DateTime? _selectedDob;
 
   bool _loading = false;
@@ -76,7 +77,9 @@ class _SignupScreenState extends State<SignupScreen> {
         perm = await Geolocator.requestPermission();
       }
       if (perm == LocationPermission.denied ||
-          perm == LocationPermission.deniedForever) return null;
+          perm == LocationPermission.deniedForever) {
+        return null;
+      }
       return await Geolocator.getCurrentPosition(
               desiredAccuracy: LocationAccuracy.medium)
           .timeout(const Duration(seconds: 10));
@@ -89,6 +92,10 @@ class _SignupScreenState extends State<SignupScreen> {
     if (!_formKey.currentState!.validate()) return;
     if (_selectedDob == null) {
       setState(() => _errorMessage = 'Please select your date of birth.');
+      return;
+    }
+    if (_selectedGender == null) {
+      setState(() => _errorMessage = 'Please select your sex.');
       return;
     }
 
@@ -106,6 +113,7 @@ class _SignupScreenState extends State<SignupScreen> {
       'password': _passCtrl.text,
       'phone_number': _phoneCtrl.text.trim(),
       'blood_group': _selectedBloodGroup,
+      'gender': _selectedGender,
       'weight_kg': double.tryParse(_weightCtrl.text.trim()) ?? 70.0,
       'dob':
           '${_selectedDob!.year}-${_selectedDob!.month.toString().padLeft(2, '0')}-${_selectedDob!.day.toString().padLeft(2, '0')}',
@@ -247,7 +255,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: _selectedBloodGroup,
+                  initialValue: _selectedBloodGroup,
                   decoration: const InputDecoration(
                     labelText: 'Blood Group',
                     prefixIcon: Icon(Icons.bloodtype),
@@ -258,6 +266,20 @@ class _SignupScreenState extends State<SignupScreen> {
                   onChanged: (v) => setState(() => _selectedBloodGroup = v!),
                   validator: (v) =>
                       v == null ? 'Please select your blood group' : null,
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  initialValue: _selectedGender,
+                  decoration: const InputDecoration(
+                    labelText: 'Sex',
+                    prefixIcon: Icon(Icons.wc),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'Male', child: Text('Male')),
+                    DropdownMenuItem(value: 'Female', child: Text('Female')),
+                  ],
+                  onChanged: (v) => setState(() => _selectedGender = v),
+                  validator: (v) => v == null ? 'Please select your sex' : null,
                 ),
                 const SizedBox(height: 14),
                 TextFormField(

@@ -28,7 +28,6 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _loading = false;
   bool _googleLoading = false;
   bool _obscurePass = true;
-  bool _rescanning = false;
   String? _errorMessage;
 
   // Web OAuth client ID (used as clientId on web, forbidden as serverClientId on web).
@@ -134,7 +133,7 @@ class _LoginScreenState extends State<LoginScreen> {
       }
     } catch (_) {
       setState(() => _errorMessage =
-          'Cannot reach server.\nTap "Scan Network" or set IP manually.');
+          'Cannot reach the server. Please check your connection and try again.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -231,19 +230,7 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  // ── Network discovery ─────────────────────────────────────────────────────
-
-  Future<void> _rescan() async {
-    setState(() { _rescanning = true; _errorMessage = null; });
-    final found = await ApiConfig.rescan();
-    if (!mounted) return;
-    setState(() => _rescanning = false);
-    if (found == null) {
-      setState(() => _errorMessage =
-          'No IBDMS server found on this network.\n'
-          'Ensure the backend is running and both devices are on the same Wi-Fi.');
-    }
-  }
+  // ── Manual server IP (hidden fallback: long-press the logo) ───────────────
 
   void _showManualIpSheet() {
     final ctrl = TextEditingController(text: ApiConfig.currentServerIp);
@@ -321,15 +308,21 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Column(
               children: [
                 // ── Branding ──────────────────────────────────────────────
-                Container(
-                  width: 80,
-                  height: 80,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFB71C1C),
-                    borderRadius: BorderRadius.circular(20),
+                // Long-press the logo (mobile only) for the hidden manual
+                // server-IP fallback, used if auto-discovery can't find the
+                // backend. Not surfaced in the UI.
+                GestureDetector(
+                  onLongPress: kIsWeb ? null : _showManualIpSheet,
+                  child: Container(
+                    width: 80,
+                    height: 80,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFB71C1C),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Icon(Icons.bloodtype,
+                        color: Colors.white, size: 44),
                   ),
-                  child: const Icon(Icons.bloodtype,
-                      color: Colors.white, size: 44),
                 ),
                 const SizedBox(height: 16),
                 Text(
@@ -341,13 +334,11 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Intelligent Blood Donor Management',
+                  'Intelligent Blood Donation Management System',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Colors.grey[600]),
                 ),
 
-                const SizedBox(height: 12),
-                _buildServerBadge(),
                 const SizedBox(height: 24),
 
                 // ── Login card ────────────────────────────────────────────
@@ -542,24 +533,6 @@ class _LoginScreenState extends State<LoginScreen> {
                               builder: (_) => const SignupScreen())),
                       child: const Text('Registration'),
                     ),
-                    // UDP network scan only works on mobile (not on web).
-                    if (!kIsWeb) ...[
-                    Text('·', style: TextStyle(color: Colors.grey[400])),
-                    TextButton.icon(
-                      onPressed: _rescanning ? null : _rescan,
-                      icon: _rescanning
-                          ? const SizedBox(
-                              width: 12,
-                              height: 12,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2))
-                          : const Icon(Icons.wifi_find, size: 15),
-                      label: Text(
-                          _rescanning ? 'Scanning…' : 'Scan Network'),
-                      style: TextButton.styleFrom(
-                          foregroundColor: const Color(0xFFB71C1C)),
-                    ),
-                    ], // end if (!kIsWeb)
                   ],
                 ),
               ],
@@ -570,57 +543,4 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _buildServerBadge() {
-    return ValueListenableBuilder<String>(
-      valueListenable: ApiConfig.serverIpNotifier,
-      builder: (context, ip, child) {
-        // On web, server is always localhost — no discovery, no manual IP needed.
-        final isDiscovering = kIsWeb ? false : ApiConfig.isDiscovering;
-        return GestureDetector(
-          onTap: kIsWeb ? null : _showManualIpSheet,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
-            padding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-            decoration: BoxDecoration(
-              color: isDiscovering ? Colors.orange[50] : Colors.grey[100],
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                  color: isDiscovering
-                      ? Colors.orange[300]!
-                      : Colors.grey[300]!),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (isDiscovering)
-                  const SizedBox(
-                    width: 8,
-                    height: 8,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.orange),
-                  )
-                else
-                  Icon(Icons.circle, size: 8, color: Colors.green[600]),
-                const SizedBox(width: 6),
-                Text(
-                  ApiConfig.baseUrl,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: isDiscovering
-                        ? Colors.orange[800]
-                        : Colors.grey[600],
-                  ),
-                ),
-                if (!kIsWeb) ...[
-                  const SizedBox(width: 4),
-                  Icon(Icons.edit_outlined, size: 11, color: Colors.grey[400]),
-                ],
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
 }

@@ -4,7 +4,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from config.database import get_db
-from schemas.blood_schema import BloodRequestCreateSchema
+from schemas.blood_schema import BloodRequestCreateSchema, RecipientLocationSchema
 from schemas.match_schema import (
     BloodRequestCreateResponseDTO,
     BloodRequestLiveDTO,
@@ -17,6 +17,7 @@ from controllers.matching_service import (
     INITIAL_RADIUS_KM,
     MAX_RADIUS_KM,
     assert_request_owner,
+    expire_stale_matches,
     find_nearby_requests_for_donor,
     get_request_or_404,
     next_radius_tier,
@@ -25,11 +26,14 @@ from controllers.matching_service import (
     sync_match_records,
     to_discovery_donor,
 )
+from controllers.recipient_service import get_or_create_recipient
 from controllers.search_engine import STAGE_DURATION_SECONDS
 from controllers.notification_tasks import schedule_match_found_notifications
 from controllers.matching_engine import _dbg, parse_coords
 from controllers.blood_compatibility import compatible_donor_groups, normalize_blood_group
+from controllers.blood_banks import find_blood_banks
 from models.match import DonorMatchResponse
+from models.user import User
 from models.request import BloodRequest
 
 router = APIRouter(prefix="/api/requests", tags=["Emergency Engine Orchestrator"])
@@ -40,16 +44,46 @@ def _build_discovery_list(
     request_id: int,
     matched: list,
 ) -> list[DiscoveryDonorDTO]:
+    """
+    Donors shown to the recipient: live invitations (FOUND) plus donors who
+    accepted (kept even after the request is fulfilled). Declined / expired
+    invitations are hidden.
+    """
     records = {
         r.donor_user_id: r
         for r in db.query(DonorMatchResponse)
         .filter(DonorMatchResponse.request_id == request_id)
         .all()
     }
-    return [
-        to_discovery_donor(d, records.get(d["user_id"]))
-        for d in matched[:10]
-    ]
+    visible = ("FOUND", "ACCEPTED", "COMPLETED")
+    items: list[DiscoveryDonorDTO] = []
+    seen_users: set[int] = set()
+
+    for d in matched:
+        rec = records.get(d["user_id"])
+        if rec is not None and rec.status not in visible:
+            continue
+        items.append(to_discovery_donor(d, rec))
+        seen_users.add(d["user_id"])
+
+    # Accepted donors that dropped out of the live search (request closed,
+    # donor moved, etc.) must still be shown with their status.
+    for uid, rec in records.items():
+        if uid in seen_users or rec.status not in ("ACCEPTED", "COMPLETED"):
+            continue
+        user = db.query(User).filter(User.user_id == uid).first()
+        items.append(
+            to_discovery_donor(
+                {
+                    "user_id": uid,
+                    "name": user.full_name if user else "Donor",
+                    "blood_group": (user.blood_group if user else "") or "",
+                    "distance_km": float(rec.distance_km),
+                },
+                rec,
+            )
+        )
+    return items[:10]
 
 
 def _parse_seen_match_ids(seen_match_ids: str) -> set[int]:
@@ -74,6 +108,9 @@ def _poll_pending_request(
     if req.search_updated_at:
         elapsed = (datetime.utcnow() - req.search_updated_at).total_seconds()
         seconds_until = max(0, int(STAGE_DURATION_SECONDS - elapsed))
+
+    if expire_stale_matches(db):
+        db.commit()
 
     matched: list = []
     if req.status == "Pending":
@@ -100,6 +137,23 @@ def _poll_pending_request(
 
     discovery = _build_discovery_list(db, req.request_id, matched)
     return matched, discovery, current_r, next_r, seconds_until
+
+
+@router.get("/blood-banks")
+def nearby_blood_banks(
+    lat: float,
+    lon: float,
+    radius: float = 15.0,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Nearby blood banks (OpenStreetMap), nearest first. Used by the recipient to
+    pick a meeting point when posting a request. Returns [] if none / lookup fails.
+    """
+    if parse_coords(lat, lon, current_user["user_id"], "searcher") is None:
+        raise HTTPException(status_code=400, detail="Invalid coordinates.")
+    banks = find_blood_banks(lat, lon, radius_km=radius)
+    return {"count": len(banks), "blood_banks": banks}
 
 
 @router.post("/create", status_code=status.HTTP_201_CREATED, response_model=BloodRequestCreateResponseDTO)
@@ -134,7 +188,7 @@ def create_blood_request(
         )
 
     req = BloodRequest(
-        recipient_user_id=user_id,
+        recipient_id=get_or_create_recipient(db, user_id).recipient_id,
         blood_group_needed=payload.blood_group_needed,
         units_required=payload.units_required,
         urgency_level=payload.urgency_level,
@@ -144,6 +198,9 @@ def create_blood_request(
         current_radius_km=INITIAL_RADIUS_KM,
         search_updated_at=now,
         matched_count=0,
+        meeting_bank_name=(payload.meeting_bank_name or None),
+        meeting_bank_lat=payload.meeting_bank_lat,
+        meeting_bank_lon=payload.meeting_bank_lon,
     )
     db.add(req)
     db.commit()
@@ -320,6 +377,35 @@ def cancel_blood_request(
     req.closed_at = datetime.utcnow()
     db.commit()
     return {"message": "Request cancelled.", "request_id": request_id}
+
+
+@router.put("/{request_id}/recipient-location", status_code=status.HTTP_200_OK)
+def update_recipient_location(
+    request_id: int,
+    payload: RecipientLocationSchema,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Recipient pushes their live GPS while a request is active, so an accepted
+    donor can navigate to where they actually are. Owner-only. Updates a
+    separate live-location field — it never moves the matching anchor
+    (request_latitude/longitude).
+    """
+    req = get_request_or_404(db, request_id)
+    assert_request_owner(req, current_user["user_id"])
+    if req.status not in ("Pending", "Fulfilled"):
+        return {"ok": False, "reason": "Request is not active."}
+    if parse_coords(
+        payload.gps_latitude, payload.gps_longitude, current_user["user_id"], "recipient"
+    ) is None:
+        raise HTTPException(status_code=400, detail="Invalid coordinates.")
+
+    req.recipient_live_lat = payload.gps_latitude
+    req.recipient_live_lon = payload.gps_longitude
+    req.recipient_loc_updated_at = datetime.utcnow()
+    db.commit()
+    return {"ok": True}
 
 
 @router.get("/nearby", response_model=NearbyRequestsDTO)

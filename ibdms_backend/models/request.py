@@ -1,13 +1,18 @@
-from sqlalchemy import Column, Integer, String, Numeric, Enum, DateTime, Float, ForeignKey, func
+from sqlalchemy import Column, Integer, String, Numeric, Enum, DateTime, Float, ForeignKey, func, select
+from sqlalchemy.orm import column_property
 from config.database import Base
+from models.recipient import RecipientProfile
 
 
 class BloodRequest(Base):
     __tablename__ = "blood_requests"
 
     request_id = Column(Integer, primary_key=True, autoincrement=True)
-    recipient_user_id = Column(
-        Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
+    recipient_id = Column(
+        Integer,
+        ForeignKey("recipient_profiles.recipient_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     blood_group_needed = Column(String(5), nullable=False, index=True)
     units_required = Column(Integer, nullable=False)
@@ -31,5 +36,29 @@ class BloodRequest(Base):
     search_updated_at = Column(DateTime, nullable=True)
     matched_count = Column(Integer, default=0, nullable=False)
 
+    # ── Agreed meeting blood bank (chosen by the recipient when posting) ──────
+    meeting_bank_name = Column(String(200), nullable=True)
+    meeting_bank_lat = Column(Numeric(10, 8), nullable=True)
+    meeting_bank_lon = Column(Numeric(11, 8), nullable=True)
+
+    # ── Recipient's live location while the request is active ─────────────────
+    # Pushed periodically from the recipient's app so an accepted donor can
+    # navigate to where the recipient actually is, not just the fixed posting
+    # point. Null until the first push; the posting point stays the matching
+    # anchor (request_latitude/longitude), which these never change.
+    recipient_live_lat = Column(Numeric(10, 8), nullable=True)
+    recipient_live_lon = Column(Numeric(11, 8), nullable=True)
+    recipient_loc_updated_at = Column(DateTime, nullable=True)
+
     created_at = Column(DateTime, server_default=func.now())
     closed_at = Column(DateTime, nullable=True)
+
+
+# Read-only derived user id of the requester (resolved through recipient_profiles),
+# so callers can still filter / join on `BloodRequest.recipient_user_id`.
+BloodRequest.recipient_user_id = column_property(
+    select(RecipientProfile.user_id)
+    .where(RecipientProfile.recipient_id == BloodRequest.recipient_id)
+    .correlate_except(RecipientProfile)
+    .scalar_subquery()
+)

@@ -97,7 +97,11 @@ class _HomeHubState extends State<HomeHub> {
       case 3:
         return UserProfileScreen(
           token: _token,
-          role: _role,
+          // Profile follows the Request/Donate toggle so the label matches the
+          // mode the user is in. Administrators keep their real role.
+          role: _role == 'Administrator'
+              ? _role
+              : (_donorMode ? 'Donor' : 'Recipient'),
           userName: widget.userName,
         );
       default:
@@ -149,6 +153,8 @@ class _HomeHubState extends State<HomeHub> {
               userName: widget.userName,
               onComplete: _onRoleSelected,
             ),
+          // No floating chat button on mobile — the AI Health Chatbot tab
+          // already provides the assistant. The widget stays on web only.
         ],
       ),
       bottomNavigationBar: _needsRoleSelection ? null : _buildBottomNav(),
@@ -166,6 +172,8 @@ class _HomeHubState extends State<HomeHub> {
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           Text(
             'Hi, ${widget.userName.split(' ').first}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 11, fontWeight: FontWeight.normal),
           ),
         ],

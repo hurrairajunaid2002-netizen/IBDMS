@@ -1,18 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/material.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../api_config.dart';
-import '../widgets/match_found_overlay.dart';
-
-typedef MatchConnectHandler = Future<void> Function(Map<String, dynamic> match);
-typedef MatchBackupHandler = Future<void> Function(Map<String, dynamic> match);
 
 /// Dual-bridge live sync: WebSocket (instant) + 3 s HTTP poll (fallback).
 class LiveMatchSync {
   final Set<int> _seenMatchIds = {};
   final Set<String> _seenAlertIds = {};
-  bool _dialogOpen = false;
   Timer? _pollTimer;
   WebSocketChannel? _wsChannel;
   StreamSubscription? _wsSub;
@@ -27,7 +21,6 @@ class LiveMatchSync {
     stopWebSocket();
     _seenMatchIds.clear();
     _seenAlertIds.clear();
-    _dialogOpen = false;
   }
 
   void stopPolling() {
@@ -88,48 +81,6 @@ class LiveMatchSync {
         stopPolling();
       }
     });
-  }
-
-  Future<void> processNewMatches(
-    BuildContext context, {
-    required List<Map<String, dynamic>> newEvents,
-    required MatchConnectHandler onConnect,
-    required MatchBackupHandler onKeepLooking,
-  }) async {
-    for (final match in newEvents) {
-      if (!context.mounted) return;
-      await _showDecision(context, match, onConnect, onKeepLooking);
-    }
-  }
-
-  Future<void> _showDecision(
-    BuildContext context,
-    Map<String, dynamic> match,
-    MatchConnectHandler onConnect,
-    MatchBackupHandler onKeepLooking,
-  ) async {
-    final id = match['match_id'] as int?;
-    if (id != null) {
-      if (_seenMatchIds.contains(id)) return;
-      _seenMatchIds.add(id);
-    }
-
-    while (_dialogOpen) {
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-      if (!context.mounted) return;
-    }
-
-    _dialogOpen = true;
-    try {
-      await MatchFoundOverlay.showDecisionDialog(
-        context,
-        match: match,
-        onConnect: onConnect,
-        onKeepLooking: onKeepLooking,
-      );
-    } finally {
-      _dialogOpen = false;
-    }
   }
 
   void markMatchSeen(int matchId) => _seenMatchIds.add(matchId);

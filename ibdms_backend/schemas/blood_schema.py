@@ -1,3 +1,5 @@
+from typing import Optional
+
 from pydantic import BaseModel, Field, field_validator
 
 from controllers.blood_compatibility import normalize_blood_group
@@ -9,6 +11,10 @@ class BloodRequestCreateSchema(BaseModel):
     urgency_level: str = Field(..., description="Low, Medium, or Critical")
     request_latitude: float
     request_longitude: float
+    # Optional meeting blood bank the recipient picked when posting.
+    meeting_bank_name: Optional[str] = Field(None, max_length=200)
+    meeting_bank_lat: Optional[float] = None
+    meeting_bank_lon: Optional[float] = None
 
     @field_validator("blood_group_needed")
     @classmethod
@@ -19,3 +25,10 @@ class BloodRequestCreateSchema(BaseModel):
                 "Invalid blood group. Use A+, A-, B+, B-, AB+, AB-, O+, or O-."
             )
         return normalized
+
+
+class RecipientLocationSchema(BaseModel):
+    """Recipient's live GPS, pushed while their request is active."""
+
+    gps_latitude: float
+    gps_longitude: float

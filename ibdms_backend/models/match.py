@@ -2,6 +2,7 @@ from sqlalchemy import (
     Column,
     Integer,
     Float,
+    String,
     Enum,
     DateTime,
     ForeignKey,
@@ -17,10 +18,11 @@ class DonorMatchResponse(Base):
 
     States
     ------
-    FOUND             — match identified; both parties notified; awaiting recipient decision.
-    ACCEPTED          — recipient chose "Connect & Contact"; contact + GPS unlocked.
-    CONTINUED_SEARCH  — saved as backup; recipient chose "Keep Looking"; search continues.
-    REJECTED          — donor or system declined.
+    FOUND             — donor matched and invited; awaiting the DONOR's accept / decline.
+    ACCEPTED          — donor agreed; contact + GPS unlocked for both sides.
+    CONTINUED_SEARCH  — legacy (recipient backup); no longer produced.
+    REJECTED          — donor declined.
+    EXPIRED           — donor did not respond in time, or the request closed.
     COMPLETED         — donation handoff marked complete.
     """
 
@@ -49,11 +51,18 @@ class DonorMatchResponse(Base):
             "CONTINUED_SEARCH",
             "REJECTED",
             "COMPLETED",
+            "EXPIRED",
         ),
         nullable=False,
         default="FOUND",
         index=True,
     )
     distance_km = Column(Float, nullable=False)
+    # Deadline for the donor to accept / decline (UTC). Null once answered.
+    expires_at = Column(DateTime, nullable=True)
+    # One-time hand-off code generated when the donor accepts. The recipient
+    # holds it and reads it to the donor at the meeting point; the donor enters
+    # it to verify the donation actually happened. Cleared once COMPLETED.
+    donation_code = Column(String(10), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

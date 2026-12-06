@@ -1,0 +1,38 @@
+[
+  {
+    "id": "blood_storage_conditions",
+    "title": "Storage temperatures and shelf life of blood components",
+    "tags": ["storage", "shelf life", "temperature", "expiry"],
+    "content": "Different blood components require different storage conditions. Red blood cells are typically refrigerated around 1-6 degrees Celsius and can generally be stored for about 35-42 days depending on the anticoagulant/preservative solution used. Platelets are stored at room temperature (about 20-24 degrees Celsius) with continuous gentle agitation and have a much shorter shelf life, typically around 5-7 days, which is why platelet donations need to be frequent and regular. Fresh frozen plasma and cryoprecipitate are frozen (typically around -18 degrees Celsius or colder) and can be stored for roughly a year, then thawed shortly before use. Exact figures can vary slightly by country/regulatory standard and specific collection system, so local blood bank protocols are the operational authority.",
+    "source": "AABB",
+    "url": "https://www.aabb.org/",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "cold_chain_transport",
+    "title": "Cold chain and transport of blood products",
+    "tags": ["cold chain", "transport", "logistics"],
+    "content": "Maintaining the correct temperature range from collection through storage, transport and delivery to the point of use is known as the 'cold chain'. Breaks in the cold chain (for example a red cell unit warming above its storage range for too long) can compromise safety and require the unit to be discarded rather than risk patient harm. Blood banks use validated refrigerators, freezers, insulated transport containers and temperature monitoring to maintain this chain, which is a major part of blood bank operations and inventory management.",
+    "source": "WHO",
+    "url": "https://www.who.int/news-room/fact-sheets/detail/blood-safety-and-availability",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "blood_inventory_management",
+    "title": "Blood bank inventory management and shortages",
+    "tags": ["inventory", "shortage", "blood bank operations"],
+    "content": "Blood banks must continuously balance a perishable, donor-dependent supply against unpredictable demand (emergencies, surgeries, chronic transfusion patients). Because platelets expire in about a week and red cells in a matter of weeks, blood cannot simply be stockpiled indefinitely — ongoing, regular donation is required to maintain supply. Shortages can occur due to seasonal donation drops, emergencies that spike demand, or disruptions to donation drives, which is part of why systems like IBDMS that help match donors to recipients quickly are valuable: they reduce reliance on having a large pre-existing physical stockpile of every blood type at every location.",
+    "source": "WHO / AABB",
+    "url": "https://www.who.int/news-room/fact-sheets/detail/blood-safety-and-availability",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "blood_collection_processing",
+    "title": "Blood collection and component processing",
+    "tags": ["blood bags", "anticoagulant", "component separation"],
+    "content": "Donated whole blood is collected into sterile bags pre-filled with an anticoagulant-preservative solution (such as CPD or CPDA-1) to prevent clotting and support cell viability during storage. The unit is then typically processed by centrifugation to separate it into red blood cells, plasma and a platelet-rich layer (buffy coat), which can be further processed into platelet concentrates. This component separation allows one whole-blood donation to potentially benefit multiple patients with different needs, and allows each component to be stored under the conditions that best preserve it.",
+    "source": "AABB",
+    "url": "https://www.aabb.org/",
+    "last_verified": "2026-12-04"
+  }
+]

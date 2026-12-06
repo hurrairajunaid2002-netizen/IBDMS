@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'api_config.dart';
+import 'utils/eligibility_answers.dart';
+import 'widgets/auth_ui.dart';
 
 /// Universal Registration Screen — v3.0
 ///
@@ -26,7 +28,7 @@ class _SignupScreenState extends State<SignupScreen> {
   final _confirmPassCtrl = TextEditingController();
   final _weightCtrl = TextEditingController();
 
-  String _selectedBloodGroup = 'O+';
+  String? _selectedBloodGroup;
   String? _selectedGender; // 'Male' or 'Female'
   DateTime? _selectedDob;
 
@@ -60,7 +62,7 @@ class _SignupScreenState extends State<SignupScreen> {
     final picked = await showDatePicker(
       context: context,
       initialDate: DateTime(now.year - 25),
-      firstDate: DateTime(now.year - 70),
+      firstDate: DateTime(1900),
       lastDate: DateTime(now.year - 16),
       helpText: 'Select Date of Birth',
     );
@@ -114,7 +116,7 @@ class _SignupScreenState extends State<SignupScreen> {
       'phone_number': _phoneCtrl.text.trim(),
       'blood_group': _selectedBloodGroup,
       'gender': _selectedGender,
-      'weight_kg': double.tryParse(_weightCtrl.text.trim()) ?? 70.0,
+      'weight_kg': parseWeightKg(_weightCtrl.text).value,
       'dob':
           '${_selectedDob!.year}-${_selectedDob!.month.toString().padLeft(2, '0')}-${_selectedDob!.day.toString().padLeft(2, '0')}',
       'gps_latitude': pos?.latitude ?? 24.8607,
@@ -149,42 +151,21 @@ class _SignupScreenState extends State<SignupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.grey[50],
-      appBar: AppBar(
-        title: const Text('Create Account'),
-        centerTitle: true,
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Form(
+    return AuthPage(
+      child: Form(
             key: _formKey,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // ── Header ────────────────────────────────────────────────
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.red[50],
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.red[100]!),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.info_outline,
-                          color: Colors.red[800], size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'One account. Switch freely between requesting blood and donating.',
-                          style: TextStyle(
-                              fontSize: 12, color: Colors.red[800]),
-                        ),
-                      ),
-                    ],
-                  ),
+                AuthModeSwitch(
+                  current: AuthMode.register,
+                  onSwitch: () => Navigator.pop(context),
+                ),
+                const SizedBox(height: 20),
+                const AuthHeading(
+                  title: 'Create your account',
+                  subtitle:
+                      'One account. Switch freely between requesting blood and donating.',
                 ),
                 const SizedBox(height: 20),
 
@@ -263,7 +244,7 @@ class _SignupScreenState extends State<SignupScreen> {
                   items: _bloodGroups
                       .map((g) => DropdownMenuItem(value: g, child: Text(g)))
                       .toList(),
-                  onChanged: (v) => setState(() => _selectedBloodGroup = v!),
+                  onChanged: (v) => setState(() => _selectedBloodGroup = v),
                   validator: (v) =>
                       v == null ? 'Please select your blood group' : null,
                 ),
@@ -285,19 +266,12 @@ class _SignupScreenState extends State<SignupScreen> {
                 TextFormField(
                   controller: _weightCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Weight (kg)  — optional',
+                    labelText: 'Weight (kg)',
                     prefixIcon: Icon(Icons.monitor_weight_outlined),
                   ),
                   keyboardType: TextInputType.number,
                   textInputAction: TextInputAction.next,
-                  validator: (v) {
-                    if (v == null || v.trim().isEmpty) return null;
-                    final val = double.tryParse(v.trim());
-                    if (val == null || val < 30) {
-                      return 'Enter a realistic weight (≥ 30 kg)';
-                    }
-                    return null;
-                  },
+                  validator: weightFieldError,
                 ),
                 const SizedBox(height: 14),
                 ListTile(
@@ -395,18 +369,12 @@ class _SignupScreenState extends State<SignupScreen> {
                           child: CircularProgressIndicator(
                               strokeWidth: 2, color: Colors.white))
                       : const Text('Create Account',
-                          style: TextStyle(fontSize: 16)),
-                ),
-                const SizedBox(height: 12),
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Already have an account? Login'),
+                          style: TextStyle(
+                              fontSize: 15.5, fontWeight: FontWeight.w700)),
                 ),
               ],
             ),
           ),
-        ),
-      ),
     );
   }
 

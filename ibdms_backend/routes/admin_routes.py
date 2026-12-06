@@ -35,6 +35,7 @@ class UserOverrideSchema(BaseModel):
     is_locked: Optional[bool] = None
     blood_group: Optional[str] = None
     force_eligible: Optional[bool] = None
+    dob: Optional[str] = None  # YYYY-MM-DD, as checked against the donor's ID
     gps_latitude: Optional[float] = None
     gps_longitude: Optional[float] = None
 
@@ -298,6 +299,8 @@ def list_donors(
                 "next_eligible_date": _next_eligible(donor),
                 "is_locked": donor.is_locked,
                 "availability_status": donor.availability_status,
+                "dob": donor.dob.isoformat() if donor.dob else None,
+                "dob_verified": bool(donor.dob_verified),
                 "last_donation_date": (
                     donor.last_donation_date.isoformat()
                     if donor.last_donation_date
@@ -443,22 +446,70 @@ def override_user(
         if payload.gps_longitude is not None:
             donor.gps_longitude = payload.gps_longitude
 
+        from controllers.matching_engine import (
+            DONOR_AGE_LIMIT,
+            age_block_reason,
+            donor_age_years,
+            lock_block_reason,
+            screening_is_current,
+            sync_age_lock,
+            withdraw_donor_matches,
+        )
+
+        if payload.dob:
+            try:
+                new_dob = datetime.strptime(payload.dob, "%Y-%m-%d").date()
+            except ValueError:
+                raise HTTPException(status_code=422, detail="Date of birth must be YYYY-MM-DD.")
+            if new_dob > date.today():
+                raise HTTPException(status_code=422, detail="Date of birth cannot be in the future.")
+            was_over_limit = (donor_age_years(donor.dob) or 0) >= DONOR_AGE_LIMIT
+            donor.dob = new_dob
+            donor.dob_verified = True
+            # Correcting a wrong birth year lifts the lock it caused.
+            if was_over_limit and donor_age_years(new_dob) < DONOR_AGE_LIMIT:
+                donor.is_locked = False
+                donor.lock_expiry_date = None
+                donor.availability_status = "Inactive"
+
         if payload.force_eligible:
             donor.is_locked = False
             donor.lock_expiry_date = None
-            donor.availability_status = "Active"
-        elif payload.is_locked is not None:
-            donor.is_locked = payload.is_locked
-            if payload.is_locked:
-                donor.availability_status = "Locked"
-                donor.lock_expiry_date = date.today() + timedelta(days=DEFERRAL_DAYS)
-            else:
-                donor.lock_expiry_date = None
+            donor.availability_status = (
+                "Active" if screening_is_current(donor) else "Inactive"
+            )
+        elif payload.is_locked and not donor.is_locked:
+            donor.is_locked = True
+            donor.availability_status = "Locked"
+            donor.lock_expiry_date = date.today() + timedelta(days=DEFERRAL_DAYS)
+            withdraw_donor_matches(db, donor.user_id, include_accepted=True)
+        elif payload.is_locked is False:
+            donor.is_locked = False
+            donor.lock_expiry_date = None
+            if donor.availability_status == "Locked":
+                donor.availability_status = "Inactive"
 
         if payload.availability_status is not None:
             if payload.availability_status not in ("Active", "Inactive", "Locked"):
                 raise HTTPException(status_code=400, detail="Invalid availability status.")
+            if payload.availability_status == "Active" and (
+                lock_block_reason(donor) or not screening_is_current(donor)
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail="This donor is locked or has not passed screening.",
+                )
             donor.availability_status = payload.availability_status
+
+        # No admin override may put an out-of-range donor back in the pool.
+        if age_block_reason(donor.dob) and (
+            payload.force_eligible or payload.availability_status == "Active"
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="This donor is outside the allowed donor age range and cannot be activated.",
+            )
+        sync_age_lock(db, donor)
 
     db.commit()
     return {"message": "User updated.", "user_id": user_id}

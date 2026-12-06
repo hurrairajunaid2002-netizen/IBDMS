@@ -1,0 +1,74 @@
+[
+  {
+    "id": "blood_what_is",
+    "title": "What blood is and what it does",
+    "tags": ["blood", "basics", "function"],
+    "content": "Blood is the fluid connective tissue that circulates through the heart and blood vessels, carrying oxygen, nutrients, hormones and waste products around the body and supporting immune defence and temperature regulation. An adult has roughly 4.5-5.5 litres of blood, making up about 7-8% of body weight. Blood is made of a liquid portion (plasma, about 55%) and a cellular portion (red cells, white cells and platelets, about 45%) suspended within it.",
+    "source": "National Heart, Lung, and Blood Institute (NHLBI)",
+    "url": "https://www.nhlbi.nih.gov/health/blood",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "blood_components",
+    "title": "The four main components of blood",
+    "tags": ["components", "rbc", "wbc", "platelets", "plasma"],
+    "content": "Whole blood is made of four main components. Red blood cells (erythrocytes) carry oxygen from the lungs to tissues using haemoglobin and carry carbon dioxide back to be exhaled. White blood cells (leukocytes) are part of the immune system and fight infection. Platelets (thrombocytes) are small cell fragments that clump together and release clotting factors to stop bleeding. Plasma is the straw-coloured liquid that carries cells, proteins, clotting factors, hormones, antibodies and nutrients throughout the body. A single whole-blood donation can be separated into these components so that one donation may help more than one patient.",
+    "source": "American Red Cross",
+    "url": "https://www.redcrossblood.org/donate-blood/blood-types.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "red_blood_cells",
+    "title": "Red blood cells (RBCs)",
+    "tags": ["rbc", "red cells", "haemoglobin", "oxygen"],
+    "content": "Red blood cells are the most numerous blood cells and give blood its colour. They contain haemoglobin, an iron-rich protein that binds oxygen in the lungs and releases it in tissues, then picks up carbon dioxide for removal. Red blood cells are produced in the bone marrow and normally live about 120 days before being broken down, mainly in the spleen and liver. A low red cell count or low haemoglobin is called anaemia and can cause fatigue, pallor and shortness of breath.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/blood",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "white_blood_cells",
+    "title": "White blood cells (WBCs)",
+    "tags": ["wbc", "white cells", "immune system", "infection"],
+    "content": "White blood cells defend the body against infection and foreign substances. There are several types: neutrophils and monocytes engulf bacteria and debris; lymphocytes (B cells and T cells) drive the adaptive immune response, including antibody production; eosinophils and basophils are involved in allergic and parasitic responses. White cell counts rise during infection and certain cancers such as leukaemia, and can fall due to bone marrow disease, chemotherapy or some infections, increasing infection risk.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/blood",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "platelets",
+    "title": "Platelets and clotting",
+    "tags": ["platelets", "thrombocytes", "clotting"],
+    "content": "Platelets are tiny cell fragments made in the bone marrow that circulate for about 8-10 days. When a blood vessel is injured, platelets stick to the injury site, clump together and release factors that trigger the clotting cascade, forming a clot with fibrin to stop bleeding. A low platelet count (thrombocytopenia) increases bruising and bleeding risk; a very high count or clotting disorders can increase the risk of dangerous clots. Patients undergoing chemotherapy or with certain blood cancers often need platelet transfusions.",
+    "source": "American Society of Hematology",
+    "url": "https://www.hematology.org/education/patients",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "plasma",
+    "title": "Plasma",
+    "tags": ["plasma", "proteins", "clotting factors"],
+    "content": "Plasma is about 92% water and carries proteins (albumin, globulins, clotting factors), electrolytes, hormones, nutrients and waste products. Fresh frozen plasma is given to patients with severe bleeding, liver disease, or clotting factor deficiencies, and plasma is also processed into medicines for immune deficiencies, haemophilia and other conditions. AB plasma is compatible with all blood types and is in particular demand for trauma and burn patients.",
+    "source": "AABB (Association for the Advancement of Blood & Biotherapies)",
+    "url": "https://www.aabb.org/",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "bone_marrow_production",
+    "title": "Bone marrow and blood cell production",
+    "tags": ["bone marrow", "haematopoiesis", "stem cells"],
+    "content": "Blood cells are produced in the bone marrow, the spongy tissue inside large bones, through a process called haematopoiesis. Haematopoietic stem cells divide and mature into red cells, white cells and platelets. Bone marrow failure or disease (as in aplastic anaemia or leukaemia) can reduce healthy cell production, causing anaemia, infection susceptibility and bleeding. The body continuously replenishes blood cells, which is why donated blood volume and components are naturally restored over time.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/bone-marrow",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "blood_tests_overview",
+    "title": "Common blood tests and their purpose",
+    "tags": ["blood tests", "cbc", "lab"],
+    "content": "A complete blood count (CBC) measures red cells, white cells, platelets, haemoglobin and haematocrit to screen for anaemia, infection, and blood disorders. Blood typing determines ABO and Rh group for transfusion or pregnancy care. A blood smear examines cell shape under a microscope. Ferritin and iron studies assess iron stores. Coagulation tests (PT, aPTT) assess clotting function. Blood tests cannot by themselves provide a diagnosis; a clinician interprets results together with symptoms and history.",
+    "source": "MedlinePlus",
+    "url": "https://medlineplus.gov/laboratorytests.html",
+    "last_verified": "2026-12-04"
+  }
+]

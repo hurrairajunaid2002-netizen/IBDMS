@@ -281,7 +281,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           'blood_group': form['blood_group'],
           if (form['force_eligible'] == true) 'force_eligible': true,
           if (form['force_deferred'] == true)
-            'is_locked': true,
+            'is_locked': true
+          else if (donor['is_locked'] == true &&
+              form['force_eligible'] != true)
+            'is_locked': false,
+          if (form['dob'] != null) 'dob': form['dob'],
         }),
       );
       if (res.statusCode == 200) {
@@ -290,7 +294,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         await _loadDonors();
         await _loadOverview();
       } else {
-        _toast('Update failed.', error: true);
+        _toast(_apiErrorMessage(res) ?? 'Update failed.', error: true);
       }
     } catch (_) {
       _toast('Network error.', error: true);
@@ -1606,6 +1610,21 @@ class _DonorEditSheetState extends State<_DonorEditSheet> {
   late String _blood;
   bool _forceEligible = false;
   bool _forceDeferred = false;
+  String? _dob;
+  bool _idChecked = false;
+
+  Future<void> _pickDob() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime.tryParse(_dob ?? '') ?? DateTime(now.year - 25),
+      firstDate: DateTime(1900),
+      lastDate: now,
+    );
+    if (picked != null && mounted) {
+      setState(() => _dob = picked.toIso8601String().split('T').first);
+    }
+  }
 
   @override
   void initState() {
@@ -1616,6 +1635,7 @@ class _DonorEditSheetState extends State<_DonorEditSheet> {
         TextEditingController(text: widget.donor['phone_number']?.toString());
     _blood = widget.donor['blood_group']?.toString() ?? 'O+';
     _forceDeferred = widget.donor['is_locked'] as bool? ?? false;
+    _dob = widget.donor['dob']?.toString();
   }
 
   @override
@@ -1674,9 +1694,23 @@ class _DonorEditSheetState extends State<_DonorEditSheet> {
                   if (v != null) setState(() => _blood = v);
                 },
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _pickDob,
+                icon: const Icon(Icons.cake_outlined, size: 18),
+                label: Text('Date of birth: ${_dob ?? 'not set'}'
+                    '${widget.donor['dob_verified'] == true ? ' (ID verified)' : ''}'),
+              ),
+              CheckboxListTile(
+                title: const Text("I checked this date against the donor's ID",
+                    style: TextStyle(fontSize: 12)),
+                value: _idChecked,
+                activeColor: _red,
+                onChanged: (v) => setState(() => _idChecked = v ?? false),
+              ),
+              const SizedBox(height: 8),
               SwitchListTile(
-                title: const Text('Force Eligible (bypass 60-day lockout)'),
+                title: const Text('Force Eligible (clear lock)'),
                 subtitle: const Text('Clears deferral immediately',
                     style: TextStyle(fontSize: 11)),
                 value: _forceEligible,
@@ -1705,6 +1739,7 @@ class _DonorEditSheetState extends State<_DonorEditSheet> {
                   'blood_group': _blood,
                   'force_eligible': _forceEligible,
                   'force_deferred': _forceDeferred,
+                  if (_idChecked && _dob != null) 'dob': _dob,
                 }),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _red,

@@ -98,12 +98,10 @@ _TOPICS = [
             "maximum age", "teenager", "senior", "elderly"),
         (
             "**Age Requirements:**\n\n"
-            "• **Minimum age:** 18 years (16–17 with parental consent in some regions).\n"
-            "• **Maximum age:** 65 years for routine donations.\n"
-            "• Donors aged 60–65 may require additional health screening at the "
-            "collection centre's discretion.\n\n"
-            "If you are outside this range, consult your nearest blood bank — "
-            "some facilities accept healthy seniors over 65 on a case-by-case basis."
+            "• **Minimum age:** 18 years.\n"
+            "• **Maximum age:** 49 years. Anyone aged **50 or above** cannot "
+            "donate through IBDMS.\n\n"
+            "You can still request blood at any age."
         ),
     ),
 
@@ -153,7 +151,7 @@ _TOPICS = [
             "requirements", "conditions", "am i eligible", "check eligibility"),
         (
             "**Core Blood Donation Eligibility Criteria:**\n\n"
-            "✅ Age: 18–65 years\n"
+            "✅ Age: 18–49 years\n"
             "✅ Weight: ≥ 50 kg\n"
             "✅ Haemoglobin: ≥ 12.5 g/dL (F) / ≥ 13.0 g/dL (M)\n"
             "✅ No whole-blood donation in the past 56 days\n"

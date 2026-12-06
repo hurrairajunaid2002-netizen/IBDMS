@@ -6,9 +6,10 @@ import 'user_profile_screen.dart';
 import 'landing_page.dart';
 import 'widgets/chat_widget.dart';
 import 'widgets/role_selection_gate.dart';
+import 'widgets/donor_alert_host.dart';
+import 'widgets/mode_switch.dart';
 
 const _red = Color(0xFFDC2626);
-const _redLight = Color(0xFFFEE2E2);
 const _slate900 = Color(0xFF0F172A);
 const _slate700 = Color(0xFF334155);
 const _slate500 = Color(0xFF64748B);
@@ -39,6 +40,9 @@ class _WebAppShellState extends State<WebAppShell> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedIndex = 0;
   bool _sidebarCollapsed = false;
+  late bool _donorMode;
+  // Pages stay alive once opened, so a running search survives a mode switch.
+  final Set<int> _visited = {};
   late String _token;
   late String _role;
   late bool _needsRoleSelection;
@@ -53,7 +57,9 @@ class _WebAppShellState extends State<WebAppShell> {
     _needsRoleSelection =
         widget.needsRoleSelection || _role == 'Unassigned';
     _navItems = _buildNavItems();
-    _selectedIndex = _role == 'Donor' ? 2 : 0;
+    _donorMode = _role == 'Donor';
+    _selectedIndex = _donorMode ? alertsTab : requestTab;
+    _visited.add(_selectedIndex);
   }
 
   void _onRoleSelected(RoleSelectionResult result) {
@@ -61,9 +67,32 @@ class _WebAppShellState extends State<WebAppShell> {
       _token = result.token;
       _role = result.role;
       _needsRoleSelection = false;
-      _selectedIndex = result.role == 'Donor' ? 2 : 0;
+      _donorMode = result.role == 'Donor';
+      _selectedIndex = _donorMode ? alertsTab : requestTab;
+      _visited.add(_selectedIndex);
     });
   }
+
+  /// Shows a page and brings the mode in line with it.
+  void _openTab(int index) {
+    setState(() {
+      _selectedIndex = index;
+      _donorMode = donorModeForTab(index) ?? _donorMode;
+      _visited.add(index);
+    });
+  }
+
+  /// A click by the user: confirms first if it would change the mode.
+  Future<void> _selectTab(int index) async {
+    final allowed =
+        await mayOpenTab(context, tab: index, donorMode: _donorMode);
+    if (allowed && mounted) _openTab(index);
+  }
+
+  /// The label follows the mode; administrators keep their real role.
+  String get _shownRole => _role == 'Administrator'
+      ? _role
+      : (_donorMode ? 'Donor' : 'Recipient');
 
   List<_NavItem> _buildNavItems() {
     final items = [
@@ -75,8 +104,8 @@ class _WebAppShellState extends State<WebAppShell> {
     return items;
   }
 
-  Widget _buildContent() {
-    switch (_selectedIndex) {
+  Widget _buildPage(int index) {
+    switch (index) {
       case 0:
         return EmergencyScreen(
             token: _token,
@@ -94,7 +123,7 @@ class _WebAppShellState extends State<WebAppShell> {
       case 3:
         return UserProfileScreen(
             token: _token,
-            role: _role,
+            role: _shownRole,
             userName: widget.userName,
             embedInShell: true);
       default:
@@ -105,6 +134,17 @@ class _WebAppShellState extends State<WebAppShell> {
             embedInShell: true);
     }
   }
+
+  Widget _buildContent() => IndexedStack(
+        index: _selectedIndex,
+        sizing: StackFit.expand,
+        children: [
+          for (final item in _navItems)
+            _visited.contains(item.index)
+                ? _buildPage(item.index)
+                : const SizedBox.shrink(),
+        ],
+      );
 
   Widget _buildMainPanel({VoidCallback? onOpenDrawer}) {
     return Column(
@@ -119,7 +159,10 @@ class _WebAppShellState extends State<WebAppShell> {
                   orElse: () => _navItems.first)
               .subtitle,
           userName: widget.userName,
-          role: _role,
+          isDonorMode: _donorMode,
+          isAdmin: _role == 'Administrator',
+          onModeChanged: (donor) =>
+              _selectTab(donor ? alertsTab : requestTab),
           onMenu: onOpenDrawer,
         ),
         Expanded(
@@ -162,8 +205,8 @@ class _WebAppShellState extends State<WebAppShell> {
             selectedIndex: _selectedIndex,
             collapsed: _sidebarCollapsed,
             userName: widget.userName,
-            role: _role,
-            onSelect: (i) => setState(() => _selectedIndex = i),
+            role: _shownRole,
+            onSelect: _selectTab,
             onToggleCollapse: () =>
                 setState(() => _sidebarCollapsed = !_sidebarCollapsed),
             onLogout: () => Navigator.of(context).pushAndRemoveUntil(
@@ -179,6 +222,15 @@ class _WebAppShellState extends State<WebAppShell> {
 
   @override
   Widget build(BuildContext context) {
+    return DonorAlertHost(
+      token: _token,
+      enabled: !_needsRoleSelection,
+      onGoToDonate: () => _openTab(alertsTab),
+      child: _buildShell(),
+    );
+  }
+
+  Widget _buildShell() {
     return LayoutBuilder(
       builder: (context, constraints) {
         final useDrawer = constraints.maxWidth < 900;
@@ -195,10 +247,10 @@ class _WebAppShellState extends State<WebAppShell> {
                     selectedIndex: _selectedIndex,
                     collapsed: false,
                     userName: widget.userName,
-                    role: _role,
+                    role: _shownRole,
                     onSelect: (i) {
-                      setState(() => _selectedIndex = i);
                       Navigator.of(context).pop();
+                      _selectTab(i);
                     },
                     onToggleCollapse: () => Navigator.of(context).pop(),
                     onLogout: () => Navigator.of(context).pushAndRemoveUntil(
@@ -528,14 +580,18 @@ class _TopBar extends StatelessWidget {
   final String title;
   final String subtitle;
   final String userName;
-  final String role;
+  final bool isDonorMode;
+  final bool isAdmin;
+  final ValueChanged<bool> onModeChanged;
   final VoidCallback? onMenu;
 
   const _TopBar({
     required this.title,
     required this.subtitle,
     required this.userName,
-    required this.role,
+    required this.isDonorMode,
+    required this.isAdmin,
+    required this.onModeChanged,
     this.onMenu,
   });
 
@@ -588,33 +644,13 @@ class _TopBar extends StatelessWidget {
               ],
             ),
           ),
-          if (!narrow) ...[
-            // Role badge
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-              decoration: BoxDecoration(
-                color: role == 'Admin' ? const Color(0xFFEFF6FF) : _redLight,
-                borderRadius: BorderRadius.circular(100),
-              ),
-              child: Row(children: [
-                Icon(
-                  role == 'Admin'
-                      ? Icons.admin_panel_settings
-                      : Icons.volunteer_activism,
-                  size: 12,
-                  color: role == 'Admin' ? const Color(0xFF2563EB) : _red,
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  role,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: role == 'Admin' ? const Color(0xFF2563EB) : _red,
-                  ),
-                ),
-              ]),
+          if (!isAdmin)
+            ModeToggle(
+              isDonorMode: isDonorMode,
+              onChanged: onModeChanged,
+              onLightBackground: true,
             ),
+          if (!narrow) ...[
             const SizedBox(width: 16),
             // User chip
             Row(children: [

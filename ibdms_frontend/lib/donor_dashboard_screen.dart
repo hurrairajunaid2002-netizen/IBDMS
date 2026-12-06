@@ -86,7 +86,7 @@ class DonorDashboardScreen extends StatelessWidget {
               iconColor: Colors.orange.shade700,
               title: "Donation Interval",
               subtitle:
-                  "Whole blood donors must observe a 56-day cooling interval between donations.",
+                  "After a normal blood donation, please wait 56 days before donating again.",
             ),
             const SizedBox(height: 14),
 
@@ -96,7 +96,7 @@ class DonorDashboardScreen extends StatelessWidget {
               iconColor: Colors.blue.shade600,
               title: "Eligibility Criteria",
               subtitle:
-                  "Minimum weight: 50 kg. Age range: 18–65 years. Haemoglobin level must meet clinical thresholds.",
+                  "Minimum weight: 50 kg. Age range: 18–49 years. Haemoglobin level must meet clinical thresholds.",
             ),
             const SizedBox(height: 28),
 

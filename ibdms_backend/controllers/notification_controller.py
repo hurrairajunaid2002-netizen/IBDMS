@@ -33,6 +33,7 @@ import os
 import re
 import smtplib
 import threading
+import time
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr, formatdate, make_msgid
@@ -161,30 +162,52 @@ def _email_shell(title: str, body_html: str) -> str:
 </html>"""
 
 
+_EMAIL_LOG = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs", "email.log")
+
+
+def _log_email(outcome: str, to: str, subject: str) -> None:
+    """Print and append to logs/email.log, so a missing email can be traced."""
+    name, _, domain = to.partition("@")
+    line = f"{__import__('datetime').datetime.now():%Y-%m-%d %H:%M:%S} {outcome} | {name[:2]}***@{domain} | {subject}"
+    print(f"INFO:  [Email] {line}", flush=True)
+    try:
+        os.makedirs(os.path.dirname(_EMAIL_LOG), exist_ok=True)
+        with open(_EMAIL_LOG, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
 def _send_email_sync(
     to: str,
     subject: str,
     html_body: str,
     text_body: Optional[str] = None,
+    attempts: int = 3,
 ) -> bool:
-    """Blocking SMTP send. Returns True on success."""
+    """Blocking SMTP send with retries. True once the mail server accepts it."""
     if not _smtp_configured():
-        print(f"INFO:  [Email] SMTP not configured — skipping '{subject}' to {to}")
+        _log_email("SKIPPED (SMTP not configured)", to, subject)
         return False
-    try:
-        msg = _build_message(to, subject, html_body, text_body=text_body)
-
-        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
-            server.ehlo()
-            server.starttls()
-            server.ehlo()
-            server.login(SMTP_USER, SMTP_PASSWORD)
-            server.sendmail(SMTP_USER, [to], msg.as_string())
-        print(f"INFO:  [Email] Sent '{subject}' -> {to}")
-        return True
-    except Exception as exc:
-        print(f"WARNING: [Email] Failed '{subject}' -> {to}: {exc}")
-        return False
+    for attempt in range(1, attempts + 1):
+        try:
+            msg = _build_message(to, subject, html_body, text_body=text_body)
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as server:
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+                server.login(SMTP_USER, SMTP_PASSWORD)
+                server.sendmail(SMTP_USER, [to], msg.as_string())
+            _log_email("ACCEPTED by mail server", to, subject)
+            return True
+        except smtplib.SMTPRecipientsRefused as exc:
+            _log_email(f"REFUSED recipient: {exc}"[:300], to, subject)
+            return False
+        except Exception as exc:
+            _log_email(f"FAILED attempt {attempt}/{attempts}: {type(exc).__name__}: {exc}"[:300], to, subject)
+            if attempt < attempts:
+                time.sleep(3 * attempt)
+    return False
 
 
 def send_email(
@@ -281,6 +304,98 @@ def send_donation_code_email(
         "Share it only with this donor, and only at the time of donation.\n"
     )
     send_email(to, subject, _email_shell("Donation confirmation code", body), text_body=text)
+
+
+def _detail_rows(rows: List[tuple]) -> tuple:
+    """(label, value) pairs as an HTML table and as plain text."""
+    cells = "".join(
+        f'<tr><td style="padding:4px 16px 4px 0;color:#777;">{html_escape(k)}</td>'
+        f'<td style="padding:4px 0;color:#222;font-weight:bold;">{html_escape(str(v))}</td></tr>'
+        for k, v in rows
+    )
+    table = f'<table role="presentation" style="margin:0 0 16px;font-size:14px;">{cells}</table>'
+    return table, "\n".join(f"{k}: {v}" for k, v in rows)
+
+
+def send_donation_completed_donor_email(
+    to: str,
+    donor_name: str,
+    rows: List[tuple],
+    rest_days: int,
+    eligible_date: str,
+) -> None:
+    """Thank-you letter to the donor, with the rest period."""
+    paragraphs = [
+        "Thank you for donating blood. Your donation has been successfully "
+        "completed and confirmed.",
+        "You gave your time and a part of yourself to help someone in urgent "
+        "need. Acts like yours give patients and their families hope, and we are "
+        "truly grateful to have you in the IBDMS donor community.",
+    ]
+    notice = (
+        f"As per our system policy, you cannot donate blood for the next "
+        f"{rest_days} days. You will be able to donate again from {eligible_date}."
+    )
+    care = [
+        "Drink plenty of fluids over the next day or two.",
+        "Avoid heavy lifting and strenuous exercise for the rest of the day.",
+        "Eat iron-rich foods such as lentils, spinach, dates and lean meat.",
+        "If you feel unwell, dizzy or notice unusual bruising, contact a doctor.",
+    ]
+    table, plain_rows = _detail_rows(rows)
+    p = "".join(f'<p style="margin:0 0 12px;color:#333;line-height:1.6;">{x}</p>' for x in paragraphs)
+    tips = "".join(f"<li>{x}</li>" for x in care)
+    body = f"""
+      <p style="margin:0 0 12px;color:#333;">Dear {html_escape(donor_name)},</p>
+      {p}
+      <p style="margin:16px 0 8px;color:#333;font-weight:bold;">Donation details</p>
+      {table}
+      <p style="margin:0 0 16px;padding:12px;background:#fdecec;border-radius:6px;color:#B71C1C;line-height:1.5;">{html_escape(notice)}</p>
+      <p style="margin:0 0 6px;color:#333;font-weight:bold;">Taking care of yourself</p>
+      <ul style="margin:0 0 16px;padding-left:20px;color:#333;line-height:1.6;">{tips}</ul>
+      <p style="margin:0;color:#333;line-height:1.6;">With sincere gratitude,<br>The IBDMS Team</p>
+    """
+    text = "\n\n".join(
+        [f"Dear {donor_name},", *paragraphs, "Donation details\n" + plain_rows, notice,
+         "Taking care of yourself\n" + "\n".join(f"- {x}" for x in care),
+         "With sincere gratitude,\nThe IBDMS Team"]
+    )
+    send_email(to, "Thank you for your blood donation - IBDMS",
+               _email_shell("Thank you for saving a life", body), text_body=text)
+
+
+def send_donation_completed_recipient_email(
+    to: str,
+    recipient_name: str,
+    rows: List[tuple],
+) -> None:
+    """Confirmation and good wishes to the recipient."""
+    paragraphs = [
+        "We are pleased to confirm that you have successfully received a blood "
+        "donation through IBDMS.",
+        "Thank you for placing your trust in us. We sincerely wish you, or your "
+        "loved one, a smooth and speedy recovery.",
+    ]
+    outro = (
+        "If you can, please encourage family and friends to register as donors, "
+        "so that the next person in need can find help just as quickly."
+    )
+    table, plain_rows = _detail_rows(rows)
+    p = "".join(f'<p style="margin:0 0 12px;color:#333;line-height:1.6;">{x}</p>' for x in paragraphs)
+    body = f"""
+      <p style="margin:0 0 12px;color:#333;">Dear {html_escape(recipient_name)},</p>
+      {p}
+      <p style="margin:16px 0 8px;color:#333;font-weight:bold;">Donation details</p>
+      {table}
+      <p style="margin:0 0 16px;color:#333;line-height:1.6;">{outro}</p>
+      <p style="margin:0;color:#333;line-height:1.6;">With warm wishes,<br>The IBDMS Team</p>
+    """
+    text = "\n\n".join(
+        [f"Dear {recipient_name},", *paragraphs, "Donation details\n" + plain_rows,
+         outro, "With warm wishes,\nThe IBDMS Team"]
+    )
+    send_email(to, "Your blood donation has been received - IBDMS",
+               _email_shell("Blood donation received", body), text_body=text)
 
 
 def notify_dual_match_found(

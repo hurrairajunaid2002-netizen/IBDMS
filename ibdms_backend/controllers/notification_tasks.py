@@ -2,12 +2,15 @@
 Async notification dispatch helpers for FastAPI BackgroundTasks.
 """
 
+from datetime import timedelta
 from typing import Dict, List, Optional
 
 from fastapi import BackgroundTasks
 from sqlalchemy.orm import Session
 
 from controllers import notification_controller as nc
+from controllers.matching_engine import DONATION_DEFERRAL_DAYS
+from models.history import DonorDonationHistory
 from models.match import DonorMatchResponse
 from models.request import BloodRequest
 from models.user import User
@@ -199,3 +202,53 @@ def schedule_donation_code_email(
             blood_group,
             code,
         )
+
+
+def schedule_donation_completed_emails(
+    background_tasks: BackgroundTasks,
+    db: Session,
+    match: DonorMatchResponse,
+    request: BloodRequest,
+) -> None:
+    """
+    Separate confirmation emails to donor and recipient. Call after the donation
+    is committed. A problem here is logged and never undoes the donation.
+    """
+    try:
+        donor = db.query(User).filter(User.user_id == match.donor_user_id).first()
+        recipient = db.query(User).filter(User.user_id == request.recipient_user_id).first()
+        history = db.query(DonorDonationHistory).filter_by(match_id=match.match_id).first()
+        if not donor or not recipient or not history:
+            return
+        fmt = "%d %B %Y"
+        donated_on = history.donated_on.strftime(fmt)
+        eligible = history.donated_on + timedelta(days=DONATION_DEFERRAL_DAYS)
+        common = [
+            ("Status", "Donation confirmed"),
+            ("Donation date", donated_on),
+            ("Blood group requested", request.blood_group_needed),
+            ("Donor blood group", donor.blood_group or "Not recorded"),
+            ("Units", history.units),
+            ("Request number", f"#{request.request_id}"),
+        ]
+        if request.meeting_bank_name:
+            common.append(("Meeting blood bank", request.meeting_bank_name))
+        if _valid_email(donor.email or ""):
+            background_tasks.add_task(
+                nc.send_donation_completed_donor_email,
+                donor.email,
+                donor.full_name,
+                common,
+                DONATION_DEFERRAL_DAYS,
+                eligible.strftime(fmt),
+            )
+        if _valid_email(recipient.email or ""):
+            background_tasks.add_task(
+                nc.send_donation_completed_recipient_email,
+                recipient.email,
+                recipient.full_name,
+                [("Recipient", recipient.full_name), ("Donor", donor.full_name)] + common,
+            )
+    except Exception as exc:
+        print(f"WARNING: [Email] Could not prepare donation emails: {exc}")
+

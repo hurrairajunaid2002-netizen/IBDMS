@@ -1,0 +1,65 @@
+[
+  {
+    "id": "blood_donor_screening_overview",
+    "title": "How donated blood is screened for infections",
+    "tags": ["screening", "testing", "safety", "window period"],
+    "content": "Every unit of donated blood is tested for several transfusion-transmissible infections before it can be released for use, typically including HIV, hepatitis B, hepatitis C, syphilis, and in relevant regions, infections such as malaria or Chagas disease. Donors also complete a confidential health history questionnaire beforehand designed to identify risk factors. Despite this, no test can detect an infection with 100% certainty immediately after exposure — there is a 'window period' during which a recently acquired infection may not yet be detectable. This is why donor history screening and laboratory testing work together, and why blood safety relies on honest donor disclosure as well as testing.",
+    "source": "WHO / AABB",
+    "url": "https://www.who.int/news-room/fact-sheets/detail/blood-safety-and-availability",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "hiv_and_donation",
+    "title": "HIV and blood donation/safety",
+    "tags": ["hiv", "aids"],
+    "content": "HIV (human immunodeficiency virus) attacks the immune system and, without treatment, can progress to AIDS. Donated blood is routinely screened for HIV, and a confirmed HIV-positive result leads to permanent deferral from donating in essentially all blood services, both to protect the blood supply and because donation is not an appropriate way to seek an HIV diagnosis. People concerned about possible HIV exposure should seek confidential testing and counselling through a clinic or health service rather than through a blood donation, since donation screening is not designed or intended as a diagnostic service for the donor, and the window period means a very recent exposure might not be detected.",
+    "source": "CDC",
+    "url": "https://www.cdc.gov/hiv/basics/index.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "hepatitis_b_c_donation",
+    "title": "Hepatitis B and C and blood donation/safety",
+    "tags": ["hepatitis b", "hepatitis c", "liver infection"],
+    "content": "Hepatitis B and C are viral infections that primarily affect the liver and can become chronic, potentially leading to cirrhosis or liver cancer over time if untreated. Donated blood is tested for hepatitis B surface antigen (HBsAg) and hepatitis C antibodies; a confirmed current or past infection with either generally leads to permanent deferral from donating in most blood services. Hepatitis B vaccination itself does not cause a positive infection test and does not disqualify a donor — it is the infection, not the vaccine, that matters. Anyone with risk factors or symptoms (such as jaundice, fatigue, dark urine) should seek testing and care from a healthcare provider.",
+    "source": "CDC",
+    "url": "https://www.cdc.gov/hepatitis/index.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "syphilis_donation",
+    "title": "Syphilis screening in blood donation",
+    "tags": ["syphilis", "sti screening"],
+    "content": "Syphilis is a bacterial sexually transmitted infection that can, in rare cases, be transmitted through blood transfusion if undetected. Donated blood is routinely tested for syphilis antibodies as part of standard screening. A positive result requires deferral and referral for medical evaluation and treatment, since syphilis is treatable with antibiotics when properly diagnosed and managed by a clinician.",
+    "source": "AABB / CDC",
+    "url": "https://www.cdc.gov/std/syphilis/default.htm",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "malaria_blood_safety",
+    "title": "Malaria and blood donation safety",
+    "tags": ["malaria", "travel deferral", "parasite"],
+    "content": "Malaria is a mosquito-borne parasitic infection that can be transmitted through blood transfusion. Because standard screening tests are not always reliable for detecting malaria exposure without symptoms, blood services commonly manage the risk mainly through travel-history-based deferral: donors who have travelled to or lived in malaria-endemic regions are typically deferred for a period of months after return, with longer deferral periods for people who have had malaria itself. Policies vary by country, so local blood bank guidance should be followed for specific travel history.",
+    "source": "WHO",
+    "url": "https://www.who.int/news-room/fact-sheets/detail/malaria",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "covid19_donation",
+    "title": "COVID-19 and blood donation",
+    "tags": ["covid", "coronavirus", "vaccination deferral"],
+    "content": "COVID-19 is a respiratory viral illness. Blood services generally require donors to be symptom-free and fully recovered for a period (commonly around two weeks, longer after severe illness) before donating after an infection. Vaccination against COVID-19 generally does not require any deferral in most current policies, as long as the person feels well, though brief waits are sometimes applied for vaccines using a live attenuated virus. Policies have evolved over time and vary by country, so current local blood bank guidance should always be checked rather than relying on older rules.",
+    "source": "WHO / national blood services",
+    "url": "https://www.who.int/news-room/fact-sheets/detail/blood-safety-and-availability",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "window_period_explained",
+    "title": "What a 'window period' means",
+    "tags": ["window period", "testing limitation"],
+    "content": "The window period is the time between acquiring an infection and when a test can reliably detect it. During this period, an infected person may test negative even though they are infected and potentially infectious. This is why blood services rely on a combination of donor history screening (asking about recent risk exposures) and laboratory testing, and why a past negative test — whether from a blood donation or elsewhere — cannot be used as absolute proof that someone is currently free of a given infection, especially if exposure may have occurred recently.",
+    "source": "CDC / AABB",
+    "url": "https://www.cdc.gov/hiv/basics/testing.html",
+    "last_verified": "2026-12-04"
+  }
+]

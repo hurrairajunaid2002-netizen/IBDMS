@@ -55,6 +55,13 @@ from routes import (
 from controllers.search_engine import start_escalation_worker
 from controllers.notification_controller import init_notifications
 from controllers.ws_hub import hub
+import sys
+
+# Debug logs contain symbols a redirected Windows console cannot encode; without
+# this a log line could fail the request that printed it.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(errors="replace")
 
 Base.metadata.create_all(bind=engine)
 
@@ -161,6 +168,9 @@ def _run_column_migrations() -> None:
         "ALTER TABLE blood_requests ADD COLUMN recipient_live_lat DECIMAL(10,8) NULL",
         "ALTER TABLE blood_requests ADD COLUMN recipient_live_lon DECIMAL(11,8) NULL",
         "ALTER TABLE blood_requests ADD COLUMN recipient_loc_updated_at DATETIME NULL",
+        # v4.7 - medical screening date and ID-verified date of birth
+        "ALTER TABLE donor_profiles ADD COLUMN screened_on DATE NULL",
+        "ALTER TABLE donor_profiles ADD COLUMN dob_verified TINYINT(1) NOT NULL DEFAULT 0",
     ]
     with engine.connect() as conn:
         for sql in migrations:
@@ -371,6 +381,13 @@ async def on_startup() -> None:
 
     t = threading.Thread(target=_udp_broadcaster, daemon=True, name="udp-broadcaster")
     t.start()
+
+    def _warm_rag_index() -> None:
+        from controllers import rag_engine
+        rag_engine.retrieve("warmup")
+        print("INFO:     RAG knowledge index warmed up")
+
+    threading.Thread(target=_warm_rag_index, daemon=True, name="rag-warmup").start()
     print("INFO:     UDP autodiscovery broadcaster active on LAN:5001")
     print(f"INFO:     Public base URL: {app_settings.get_public_base_url()}")
     print(f"INFO:     Google OAuth redirect: {app_settings.google_oauth_redirect_uri()}")
@@ -398,7 +415,7 @@ def health_check():
             "Async SMTP + FCM via BackgroundTasks",
             "In-app alert polling feed",
             "60-day donor deferral lockout",
-            "RAG-style AI chatbot with strict scope guard",
+            "RAG AI chatbot (embeddings + Groq LLM, offline fallback)",
             "Admin management panel",
             "LAN UDP autodiscovery",
             "CORS enabled for mobile + web clients",

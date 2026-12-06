@@ -19,11 +19,174 @@ from controllers.blood_compatibility import (
     normalize_blood_group,
 )
 from models.donor import DonorProfile
+from models.match import DonorMatchResponse
+from models.request import BloodRequest
+import models.history  # noqa: F401  (adds DonorProfile.last_donation_date)
 from models.user import User
 
 DONATION_DEFERRAL_DAYS = 56
+SCREENING_VALID_DAYS = 90
+MIN_DONOR_AGE = 18
+DONOR_AGE_LIMIT = 50  # donors aged this or older cannot donate
+MAX_DONOR_AGE = DONOR_AGE_LIMIT - 1
 EARTH_RADIUS_KM = 6371.0
 MATCH_DEBUG = os.getenv("IBDMS_MATCH_DEBUG", "1").lower() not in ("0", "false", "no")
+
+
+def donor_age_years(dob) -> Optional[int]:
+    """Whole years of age from a date of birth, or None if dob is missing."""
+    if not dob:
+        return None
+    today = datetime.utcnow().date()
+    return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+
+
+def age_block_reason(dob) -> Optional[str]:
+    """Why this date of birth bars donation, or None if the age is allowed."""
+    age = donor_age_years(dob)
+    if age is None or MIN_DONOR_AGE <= age <= MAX_DONOR_AGE:
+        return None
+    if age < MIN_DONOR_AGE:
+        return f"You must be at least {MIN_DONOR_AGE} years old to donate blood."
+    return (
+        f"You are not eligible to donate blood: donors aged {DONOR_AGE_LIMIT} "
+        f"or above cannot donate. You can still request blood."
+    )
+
+
+def screening_is_current(donor) -> bool:
+    """A questionnaire pass lasts SCREENING_VALID_DAYS and ends at each donation."""
+    if not donor.screened_on:
+        return False
+    if (datetime.utcnow().date() - donor.screened_on).days >= SCREENING_VALID_DAYS:
+        return False
+    last = donor.last_donation_date
+    return not last or donor.screened_on > last
+
+
+def lock_block_reason(donor) -> Optional[str]:
+    """Why age or an administrative lock bars this donor, or None."""
+    reason = age_block_reason(donor.dob)
+    if reason:
+        return reason
+    if donor.is_locked:
+        until = donor.lock_expiry_date
+        if until is None or until > datetime.utcnow().date():
+            suffix = f" until {until.isoformat()}" if until else ""
+            return f"Your donor account has been locked by an administrator{suffix}."
+    return None
+
+
+def cooldown_block_reason(donor) -> Optional[str]:
+    """Message for a donor still inside the post-donation rest, or None."""
+    cooldown = get_donor_cooldown(donor)
+    if not cooldown["is_in_cooldown"]:
+        return None
+    return (
+        "Donation Temporarily Restricted: thank you for your previous donation! "
+        f"You are currently in your {DONATION_DEFERRAL_DAYS}-day recovery period. "
+        f"You can donate blood again in {cooldown['days_remaining']} days."
+    )
+
+
+def donation_block_reason(donor) -> Optional[str]:
+    """Every standing reason a donor cannot commit to a new donation."""
+    reason = lock_block_reason(donor) or cooldown_block_reason(donor)
+    if reason:
+        return reason
+    if not screening_is_current(donor):
+        return "Complete the donor eligibility questionnaire before donating."
+    return None
+
+
+def withdraw_donor_matches(db: Session, donor_user_id: int, include_accepted: bool) -> None:
+    """
+    Close a donor's open invitations. With include_accepted, accepted pledges are
+    withdrawn too and any request that depended on them goes back to searching.
+    A withdrawn pledge keeps its donation_code, which is how the alert feed tells
+    it apart from an invitation that merely timed out.
+    """
+    statuses = ["FOUND", "ACCEPTED"] if include_accepted else ["FOUND"]
+    rows = (
+        db.query(DonorMatchResponse)
+        .filter(
+            DonorMatchResponse.donor_user_id == donor_user_id,
+            DonorMatchResponse.status.in_(statuses),
+        )
+        .all()
+    )
+    for match in rows:
+        was_accepted = match.status == "ACCEPTED"
+        match.status = "EXPIRED"
+        match.expires_at = None
+        match.updated_at = datetime.utcnow()
+        if not was_accepted:
+            continue
+        req = (
+            db.query(BloodRequest)
+            .filter(BloodRequest.request_id == match.request_id)
+            .first()
+        )
+        if req and req.status == "Fulfilled":
+            req.status = "Pending"
+            req.closed_at = None
+            req.current_radius_km = 5.0
+            req.search_updated_at = None
+    db.flush()
+
+
+def sync_age_lock(db: Session, donor: DonorProfile) -> bool:
+    """
+    Permanently lock a donor who has reached the age limit and withdraw their
+    invitations and pledges. Under-age donors are not locked, since they will
+    become eligible. Returns True if anything changed; the caller commits.
+    """
+    age = donor_age_years(donor.dob)
+    if age is None or age < DONOR_AGE_LIMIT:
+        return False
+    if (
+        donor.is_locked
+        and donor.availability_status == "Locked"
+        and donor.lock_expiry_date is None
+    ):
+        return False
+    donor.availability_status = "Locked"
+    donor.is_locked = True
+    donor.lock_expiry_date = None  # no expiry: age never decreases
+    withdraw_donor_matches(db, donor.user_id, include_accepted=True)
+    return True
+
+
+def sweep_overage_pledges(db: Session) -> int:
+    """
+    Lock donors who reached the age limit while holding an accepted pledge, so
+    the recipient is not left waiting on someone who never opens the app.
+    Returns the number of donors locked; the caller commits.
+    """
+    donors = (
+        db.query(DonorProfile)
+        .join(DonorMatchResponse, DonorMatchResponse.donor_user_id == DonorProfile.user_id)
+        .filter(DonorMatchResponse.status == "ACCEPTED")
+        .distinct()
+        .all()
+    )
+    return sum(1 for donor in donors if sync_age_lock(db, donor))
+
+
+def refresh_donor_state(db: Session, donor: DonorProfile) -> bool:
+    """Apply time-based changes: age lock, and release of a lapsed admin lock."""
+    if sync_age_lock(db, donor):
+        return True
+    if (
+        donor.is_locked
+        and donor.lock_expiry_date
+        and donor.lock_expiry_date <= datetime.utcnow().date()
+    ):
+        donor.is_locked = False
+        donor.lock_expiry_date = None
+        donor.availability_status = "Inactive"
+        return True
+    return False
 
 
 def _dbg(msg: str) -> None:
@@ -214,6 +377,9 @@ def process_matching_pipeline(
             reasons.append(f"outside radius ({dist_km * 1000:.0f} m > {search_radius * 1000:.0f} m)")
         if donor.last_donation_date and donor.last_donation_date > cooldown_gate:
             reasons.append(f"{DONATION_DEFERRAL_DAYS}-day cooldown")
+        blocked = donation_block_reason(donor)
+        if blocked:
+            reasons.append(blocked)
 
         verdict = "✓ ELIGIBLE" if not reasons else "✗ " + "; ".join(reasons)
         _dbg(f"  donor user_id={user.user_id} name={user.full_name!r} → {verdict}")
@@ -253,6 +419,8 @@ def process_matching_pipeline(
         if user.user_id in exclude:
             continue
         if donor.last_donation_date and donor.last_donation_date > cooldown_gate:
+            continue
+        if donation_block_reason(donor):
             continue
 
         donor_coords = parse_coords(
@@ -301,7 +469,7 @@ def get_donor_cooldown(donor: DonorProfile) -> dict:
         return {"is_in_cooldown": False, "days_remaining": 0}
 
     today = datetime.utcnow().date()
-    delta = (today - donor.last_donation_date).days
+    delta = max(0, (today - donor.last_donation_date).days)
     days_remaining = max(0, DONATION_DEFERRAL_DAYS - delta)
     eligible_date = donor.last_donation_date + timedelta(days=DONATION_DEFERRAL_DAYS)
 

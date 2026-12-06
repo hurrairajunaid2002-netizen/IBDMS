@@ -1,0 +1,74 @@
+[
+  {
+    "id": "abo_system",
+    "title": "The ABO blood group system",
+    "tags": ["abo", "blood type", "a", "b", "ab", "o"],
+    "content": "The ABO system classifies blood by antigens (A and/or B) on the surface of red blood cells. Type A has A antigens, type B has B antigens, type AB has both, and type O has neither. The plasma naturally contains antibodies against whichever antigen is absent from a person's own cells: type A plasma has anti-B antibodies, type B plasma has anti-A, type O plasma has both anti-A and anti-B, and type AB plasma has neither. Transfusing red cells carrying an antigen the recipient's plasma has antibodies against can trigger a dangerous immune (haemolytic) reaction.",
+    "source": "American Red Cross",
+    "url": "https://www.redcrossblood.org/donate-blood/blood-types.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "rh_factor",
+    "title": "The Rh factor (positive/negative)",
+    "tags": ["rh", "positive", "negative", "rhesus"],
+    "content": "The Rh factor refers to the RhD antigen on red blood cells. If present, the blood type is Rh-positive (e.g. A+); if absent, it is Rh-negative (e.g. A-). Unlike ABO antibodies, Rh-negative people do not normally have anti-D antibodies unless they have been previously exposed to Rh-positive blood (through transfusion or pregnancy). Rh incompatibility is particularly important in pregnancy: an Rh-negative mother carrying an Rh-positive baby can develop antibodies that affect future pregnancies, which is why Rh immunoglobulin (anti-D) is given preventively.",
+    "source": "MedlinePlus",
+    "url": "https://medlineplus.gov/bloodgroupincompatibility.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "rbc_compatibility_chart",
+    "title": "Red blood cell transfusion compatibility",
+    "tags": ["compatibility", "universal donor", "universal recipient", "transfusion"],
+    "content": "For red blood cell transfusions: O- is the universal red cell donor because it carries neither A, B nor D antigens, so it is compatible with any recipient in an emergency. AB+ is the universal red cell recipient because its plasma has no anti-A or anti-B antibodies, so AB+ patients can receive red cells from any ABO/Rh type. In general: O- can donate RBCs to all groups; O+ can donate to O+, A+, B+, AB+; A- can donate to A-, A+, AB-, AB+; A+ can donate to A+, AB+; B- can donate to B-, B+, AB-, AB+; B+ can donate to B+, AB+; AB- can donate to AB-, AB+; AB+ can donate only to AB+. These 'universal donor/recipient' labels apply to red cells, not to plasma, where the rule is reversed (AB is the universal plasma donor, O the universal plasma recipient).",
+    "source": "American Red Cross",
+    "url": "https://www.redcrossblood.org/donate-blood/blood-types.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "plasma_compatibility",
+    "title": "Plasma compatibility is the reverse of red cell compatibility",
+    "tags": ["plasma", "compatibility", "universal plasma donor"],
+    "content": "Plasma compatibility works in reverse to red blood cell compatibility, because what matters is the antibodies in the plasma, not antigens on cells. AB plasma contains no anti-A or anti-B antibodies, making AB the universal plasma donor, usable for any recipient. Type O plasma, by contrast, contains both anti-A and anti-B antibodies and can generally only be given to type O recipients. This is why AB plasma donors are especially valuable for trauma and emergency use. Platelet transfusions follow their own matching considerations and ideally use ABO-matched or compatible platelets where possible, though in practice platelets carry only small amounts of residual plasma.",
+    "source": "AABB",
+    "url": "https://www.aabb.org/",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "crossmatching",
+    "title": "Crossmatching and antibody screening",
+    "tags": ["crossmatch", "antibody screen", "blood bank testing"],
+    "content": "Before any transfusion, laboratories perform ABO/Rh typing, an antibody screen (to detect unexpected antibodies against other red cell antigens beyond ABO/Rh, such as Kell, Duffy or Kidd), and a crossmatch, where a small sample of donor red cells is mixed with the recipient's plasma to confirm there is no reaction. This is why ABO and Rh group alone are not sufficient to guarantee a safe transfusion; laboratory compatibility testing on the actual units is required before transfusion, except in genuine life-threatening emergencies where uncrossmatched O-negative (or type-specific) blood may be used under strict protocols while testing is completed.",
+    "source": "AABB",
+    "url": "https://www.aabb.org/",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "hemolytic_transfusion_reaction",
+    "title": "Incompatible transfusion and haemolytic reactions",
+    "tags": ["hemolytic reaction", "transfusion reaction", "incompatible"],
+    "content": "Transfusing ABO-incompatible blood can cause an acute haemolytic transfusion reaction: the recipient's antibodies attack the donor red cells, releasing haemoglobin into the bloodstream and causing fever, chills, back or chest pain, dark urine, low blood pressure and, in severe cases, kidney failure, shock or death. This is a medical emergency. Any patient who develops fever, chills, breathlessness, chest/back pain, or unusual symptoms during or shortly after a transfusion should have the transfusion stopped immediately and be assessed urgently by medical staff — this is not something to manage without clinical supervision.",
+    "source": "AABB / NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/blood-transfusion",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "blood_type_distribution",
+    "title": "Blood type population distribution and demand",
+    "tags": ["demand", "rarest", "most common", "distribution"],
+    "content": "Blood type frequency varies by population, but broadly O and A are the most common ABO types and AB is the least common; Rh-positive is far more common than Rh-negative in most populations. O-negative is called the universal donor for red cells and is often in especially high demand for emergencies because it can be given to any patient before typing is complete, while supply is relatively limited. AB-positive patients can receive red cells from any type, and AB donors are valuable plasma donors. Because every blood type is needed for different patients and components, blood services generally ask donors of all types to give regularly rather than focusing only on 'rare' types.",
+    "source": "American Red Cross",
+    "url": "https://www.redcrossblood.org/donate-blood/blood-types.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "myths_blood_group",
+    "title": "Common myths about blood groups",
+    "tags": ["myths", "misconceptions"],
+    "content": "Blood group does not determine personality, intelligence, diet needs or disease immunity in any way supported by good scientific evidence; claims such as 'blood-type diets' or 'blood type personality theory' are not backed by reliable clinical research. Blood type is also genetically fixed at birth and does not change due to illness, diet, transfusion of a different type in small research contexts, or donating blood. A person cannot reliably confirm they are infection-free simply because a single past blood test or donation screening was negative, since infections can be acquired after that test or may fall within a 'window period' where they are not yet detectable.",
+    "source": "MedlinePlus / WHO",
+    "url": "https://medlineplus.gov/bloodgroupincompatibility.html",
+    "last_verified": "2026-12-04"
+  }
+]

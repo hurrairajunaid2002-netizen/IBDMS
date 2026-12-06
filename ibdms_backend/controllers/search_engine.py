@@ -9,6 +9,7 @@ from datetime import datetime
 
 from config.database import SessionLocal
 from models.request import BloodRequest
+from controllers.matching_engine import sweep_overage_pledges
 from controllers.matching_service import (
     INITIAL_RADIUS_KM,
     MAX_RADIUS_KM,
@@ -30,6 +31,10 @@ def _run_escalation_cycle() -> None:
     db = SessionLocal()
     try:
         now = datetime.utcnow()
+        locked = sweep_overage_pledges(db)
+        if locked:
+            db.commit()
+            print(f"INFO:  [Escalation] {locked} donor(s) reached the age limit; pledges withdrawn")
         if expire_stale_matches(db):
             db.commit()
         pending = (

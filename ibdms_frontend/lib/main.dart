@@ -3,18 +3,23 @@ import 'package:flutter/foundation.dart'; // REQUIRED for kIsWeb flag
 import 'api_config.dart';
 import 'login_screen.dart';
 import 'landing_page.dart';
+import 'src/shared_http.dart';
 
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await ApiConfig.initialize();
+Future<void> main() => runWithSharedHttp(
+      () async {
+        WidgetsFlutterBinding.ensureInitialized();
+        await ApiConfig.initialize();
 
-  // Web client ID is declared in login_screen.dart and index.html.
-  // Do NOT create a second GoogleSignIn instance here — it causes
-  // google.accounts.id.initialize() to be called twice and the last
-  // (potentially wrong) client ID wins, producing invalid_client errors.
+        // Web client ID is declared in login_screen.dart and index.html.
+        // Do NOT create a second GoogleSignIn instance here — it causes
+        // google.accounts.id.initialize() to be called twice and the last
+        // (potentially wrong) client ID wins, producing invalid_client errors.
 
-  runApp(const IBDMSApp());
-}
+        runApp(const IBDMSApp());
+      },
+      // The local server drops idle connections after 5s; ngrok keeps them longer.
+      idleTimeout: Duration(seconds: ApiConfig.useNgrok ? 15 : 4),
+    );
 
 class IBDMSApp extends StatelessWidget {
   const IBDMSApp({super.key});

@@ -1,0 +1,47 @@
+[
+  {
+    "id": "who_needs_transfusion",
+    "title": "Who needs a blood transfusion and why",
+    "tags": ["recipients", "transfusion need", "trauma", "surgery", "cancer"],
+    "content": "Blood transfusions are given when the body cannot supply enough healthy blood on its own or has lost a large amount of blood. Common reasons include major surgery, severe trauma or accidents with significant blood loss, childbirth complications (such as postpartum haemorrhage), cancer and its treatments (chemotherapy can suppress bone marrow production), severe anaemia from various causes, chronic conditions such as thalassaemia and sickle cell disease that require regular transfusions, and bleeding disorders. The decision to transfuse is made by a clinician based on symptoms, lab values (such as haemoglobin level) and the overall clinical picture, not on a single number alone.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/blood-transfusion",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "transfusion_procedure",
+    "title": "How a blood transfusion is given",
+    "tags": ["transfusion procedure", "iv", "monitoring"],
+    "content": "A blood transfusion is given intravenously, usually over one to four hours depending on the component and the patient's condition. Before transfusion, the patient's blood type is confirmed and compatibility testing (crossmatch) is performed on the specific unit. During the transfusion, staff monitor vital signs, especially in the first 15 minutes, to watch for any reaction. Transfusions are generally safe when properly matched and screened, but like any medical procedure carry some risk, which is why they are given under clinical supervision in a hospital or clinic setting rather than at home without monitoring.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/blood-transfusion",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "transfusion_reactions_overview",
+    "title": "Transfusion reactions and safety monitoring",
+    "tags": ["transfusion reaction", "allergic reaction", "safety"],
+    "content": "Possible transfusion reactions range from mild (such as itching, hives, or a brief fever/chills) to serious (such as acute haemolytic reactions from ABO incompatibility, severe allergic/anaphylactic reactions, transfusion-related lung injury, or circulatory overload in patients with heart/kidney problems). Mild reactions are managed by slowing or pausing the transfusion and giving supportive treatment; serious reactions require immediately stopping the transfusion and urgent medical assessment. Any new symptoms during or shortly after a transfusion — fever, chills, breathlessness, chest or back pain, rash, or feeling unwell — should be reported to medical staff immediately rather than waiting.",
+    "source": "AABB / NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/blood-transfusion",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "obstetric_blood_loss",
+    "title": "Blood loss in pregnancy and childbirth",
+    "tags": ["maternal", "postpartum haemorrhage", "childbirth"],
+    "content": "Significant bleeding during or after childbirth (postpartum haemorrhage) is a leading cause of maternal illness and death worldwide, and timely access to safe blood is a critical part of emergency obstetric care. Risk factors include prolonged labour, multiple pregnancies, placental problems and prior caesarean section, though it can also occur without clear risk factors. This is one of the reasons blood banks aim to maintain a ready supply across common blood types, since the need for transfusion can arise suddenly during delivery.",
+    "source": "WHO",
+    "url": "https://www.who.int/news-room/fact-sheets/detail/maternal-mortality",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "component_transfusion_use",
+    "title": "Which blood component is used for which clinical need",
+    "tags": ["component therapy", "red cells", "platelets", "plasma", "cryoprecipitate"],
+    "content": "Modern transfusion practice generally gives the specific component the patient needs rather than whole blood: packed red blood cells for anaemia or blood loss to restore oxygen-carrying capacity; platelets for patients with low platelet counts or platelet dysfunction, often from chemotherapy or bone marrow disease; fresh frozen plasma for clotting factor deficiencies or severe bleeding with abnormal clotting tests; and cryoprecipitate for specific clotting factor and fibrinogen deficiencies. This component approach makes more efficient use of each donation and matches treatment more precisely to the patient's condition.",
+    "source": "AABB",
+    "url": "https://www.aabb.org/",
+    "last_verified": "2026-12-04"
+  }
+]

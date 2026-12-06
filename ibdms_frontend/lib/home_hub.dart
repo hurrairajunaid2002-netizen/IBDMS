@@ -4,6 +4,8 @@ import 'chatbot_screen.dart';
 import 'active_alerts_screen.dart';
 import 'user_profile_screen.dart';
 import 'widgets/role_selection_gate.dart';
+import 'widgets/donor_alert_host.dart';
+import 'widgets/mode_switch.dart';
 
 /// Central 4-tab navigation shell.
 ///
@@ -13,9 +15,8 @@ import 'widgets/role_selection_gate.dart';
 ///   • Recipient Mode — Tab 0: Emergency Blood Search map
 ///   • Donor Mode     — Tab 2: Active Alerts donor feed
 ///
-/// The mode toggle (SegmentedButton in the AppBar) is the primary
-/// navigation aid.  The bottom nav tabs remain fully accessible so
-/// power users can jump directly.
+/// The toggle in the AppBar and the bottom tabs always agree; see
+/// widgets/mode_switch.dart for the rules.
 class HomeHub extends StatefulWidget {
   final String token;
   final String role;
@@ -57,10 +58,10 @@ class _HomeHubState extends State<HomeHub> {
     _role = widget.role;
     _needsRoleSelection =
         widget.needsRoleSelection || _role == 'Unassigned';
-    _donorMode = _role == 'Donor';
     _currentIndex = widget.initialTab != 0
         ? widget.initialTab
-        : (_donorMode ? 2 : 0);
+        : (_role == 'Donor' ? alertsTab : requestTab);
+    _donorMode = donorModeForTab(_currentIndex) ?? _role == 'Donor';
     _visitedTabs.add(_currentIndex);
   }
 
@@ -109,27 +110,42 @@ class _HomeHubState extends State<HomeHub> {
     }
   }
 
-  void _selectTab(int index) {
+  /// Shows a tab and brings the mode in line with it.
+  void _openTab(int index) {
     setState(() {
       _currentIndex = index;
+      _donorMode = donorModeForTab(index) ?? _donorMode;
       _visitedTabs.add(index);
     });
   }
 
+  /// A tap by the user: confirms first if it would change the mode.
+  Future<void> _selectTab(int index) async {
+    final allowed =
+        await mayOpenTab(context, tab: index, donorMode: _donorMode);
+    if (allowed && mounted) _openTab(index);
+  }
+
   // ── Mode toggle ───────────────────────────────────────────────────────────
 
-  void _switchMode(bool toDonor) {
-    setState(() {
-      _donorMode = toDonor;
-      _currentIndex = toDonor ? 2 : 0;
-      _visitedTabs.add(_currentIndex);
-    });
-  }
+  void _switchMode(bool toDonor) =>
+      _selectTab(toDonor ? alertsTab : requestTab);
 
   // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
+    return DonorAlertHost(
+      token: _token,
+      enabled: !_needsRoleSelection,
+      // "Go to Donate" is already an explicit choice, and the invitation is
+      // counting down, so it is not asked a second time.
+      onGoToDonate: () => _openTab(alertsTab),
+      child: _buildShell(),
+    );
+  }
+
+  Widget _buildShell() {
     return Scaffold(
       appBar: _buildAppBar(),
       body: Stack(
@@ -182,7 +198,7 @@ class _HomeHubState extends State<HomeHub> {
         // ── Dual-Mode Switch ──────────────────────────────────────────────
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-          child: _ModeToggle(
+          child: ModeToggle(
             isDonorMode: _donorMode,
             onChanged: _switchMode,
           ),
@@ -211,7 +227,7 @@ class _HomeHubState extends State<HomeHub> {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 68,
+          height: 72,
           child: Row(
             children: [
               _navItem(
@@ -293,83 +309,6 @@ class _HomeHubState extends State<HomeHub> {
                     style: TextStyle(fontSize: 9, color: color)),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-// ── Mode Toggle Widget ────────────────────────────────────────────────────────
-
-/// Compact two-segment toggle that switches between Recipient and Donor mode.
-/// Sits in the AppBar without eating too much horizontal space.
-class _ModeToggle extends StatelessWidget {
-  final bool isDonorMode;
-  final ValueChanged<bool> onChanged;
-
-  const _ModeToggle({required this.isDonorMode, required this.onChanged});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 34,
-      decoration: BoxDecoration(
-        color: Colors.white.withAlpha(30),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withAlpha(80), width: 1),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _segment(
-            label: 'Request',
-            icon: Icons.bloodtype,
-            active: !isDonorMode,
-            onTap: () => onChanged(false),
-          ),
-          _segment(
-            label: 'Donate',
-            icon: Icons.volunteer_activism,
-            active: isDonorMode,
-            onTap: () => onChanged(true),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _segment({
-    required String label,
-    required IconData icon,
-    required bool active,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: active ? Colors.white : Colors.transparent,
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon,
-                size: 13,
-                color: active ? const Color(0xFFB71C1C) : Colors.white70),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight:
-                    active ? FontWeight.bold : FontWeight.normal,
-                color: active ? const Color(0xFFB71C1C) : Colors.white70,
-              ),
-            ),
-          ],
         ),
       ),
     );

@@ -19,6 +19,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
 from controllers.matching_engine import (
+    cooldown_block_reason,
+    lock_block_reason,
     calculate_haversine_distance,
     process_matching_pipeline,
 )
@@ -39,7 +41,7 @@ STEP_KM: float = 5.0
 MAX_RADIUS_KM: float = 50.0
 
 # A donor has this long to accept / decline before the invitation expires.
-DONOR_RESPONSE_SECONDS: int = 300
+DONOR_RESPONSE_SECONDS: int = 60
 
 
 def respond_seconds_left(match: Optional[DonorMatchResponse]) -> Optional[int]:
@@ -53,6 +55,8 @@ def expire_stale_matches(db: Session) -> int:
     """
     FOUND -> EXPIRED when the donor ran out of time or the request is no longer
     Pending (fulfilled / cancelled / unfulfilled). Caller commits.
+    A timed-out invitation keeps its expires_at, which bars that donor from
+    taking the same request afterwards.
     """
     now = datetime.utcnow()
     expired = 0
@@ -66,7 +70,8 @@ def expire_stale_matches(db: Session) -> int:
         timed_out = match.expires_at is not None and match.expires_at <= now
         if timed_out or req.status != "Pending":
             match.status = "EXPIRED"
-            match.expires_at = None
+            if not timed_out:
+                match.expires_at = None
             match.updated_at = now
             expired += 1
     return expired
@@ -410,6 +415,10 @@ def find_nearby_requests_for_donor(
         .filter(DonorProfile.user_id == donor_user_id)
         .first()
     )
+    if donor_profile and (
+        lock_block_reason(donor_profile) or cooldown_block_reason(donor_profile)
+    ):
+        return []
     donor_blood = (
         normalize_blood_group(donor_profile.blood_group)
         if donor_profile

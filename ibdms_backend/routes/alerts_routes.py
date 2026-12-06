@@ -19,8 +19,12 @@ from schemas.match_schema import (
 )
 from controllers.blood_compatibility import is_donor_compatible
 from controllers.matching_engine import (
+    cooldown_block_reason,
+    donation_block_reason,
+    lock_block_reason,
     calculate_haversine_distance,
     get_donor_cooldown,
+    refresh_donor_state,
 )
 from controllers.matching_service import (
     DONOR_RESPONSE_SECONDS,
@@ -36,11 +40,13 @@ from controllers.matching_service import (
 )
 from controllers.notification_tasks import (
     schedule_donation_code_email,
+    schedule_donation_completed_emails,
     schedule_match_accepted_emails,
     schedule_recipient_accepted_email,
 )
 
 from controllers.history_service import record_completed_donation
+from controllers.ws_hub import hub
 
 router = APIRouter(prefix="/api/alerts", tags=["Alerts & Consent Pipeline"])
 
@@ -141,6 +147,59 @@ def get_alert_feed(
         )
         accepted_count = count_accepted_matches(db, req.request_id)
 
+        completed_matches = (
+            db.query(DonorMatchResponse)
+            .filter(
+                DonorMatchResponse.request_id == req.request_id,
+                DonorMatchResponse.status == "COMPLETED",
+                DonorMatchResponse.updated_at >= now - timedelta(hours=24),
+            )
+            .order_by(DonorMatchResponse.updated_at.desc())
+            .limit(5)
+            .all()
+        )
+        for cm in completed_matches:
+            alerts.append(
+                AlertFeedItemDTO(
+                    alert_id=f"donation-completed-{cm.match_id}",
+                    alert_type="donation_completed",
+                    title="Donation completed!",
+                    message=_COMPLETED_MESSAGE,
+                    match_id=cm.match_id,
+                    request_id=req.request_id,
+                    status=cm.status,
+                    blood_group=req.blood_group_needed,
+                    created_at=_iso(cm.updated_at),
+                )
+            )
+
+        withdrawn = (
+            db.query(DonorMatchResponse)
+            .filter(
+                DonorMatchResponse.request_id == req.request_id,
+                DonorMatchResponse.status == "EXPIRED",
+                DonorMatchResponse.donation_code.isnot(None),
+            )
+            .all()
+        )
+        for wm in withdrawn:
+            alerts.append(
+                AlertFeedItemDTO(
+                    alert_id=f"donor-withdrawn-{wm.match_id}",
+                    alert_type="donor_withdrawn",
+                    title="A donor can no longer donate",
+                    message=(
+                        "A donor who accepted your request is no longer able to "
+                        "donate. Please do not wait for them."
+                    ),
+                    match_id=wm.match_id,
+                    request_id=req.request_id,
+                    status=wm.status,
+                    blood_group=req.blood_group_needed,
+                    created_at=_iso(wm.updated_at),
+                )
+            )
+
         if found_matches or backup_count or accepted_count:
             if found_matches:
                 msg = (
@@ -168,7 +227,7 @@ def get_alert_feed(
                 )
             )
 
-    trigger_types = ("donor_match", "recipient_match_found")
+    trigger_types = ("donor_match", "recipient_match_found", "donation_completed", "donor_withdrawn")
     new_alerts = [
         a
         for a in alerts
@@ -180,6 +239,7 @@ def get_alert_feed(
                 a.alert_type == "recipient_match_found"
                 and (a.payload or {}).get("found_count", 0) > 0
             )
+            or a.alert_type in ("donation_completed", "donor_withdrawn")
         )
     ]
 
@@ -229,6 +289,49 @@ def _recipient_contact(db: Session, req: BloodRequest) -> dict:
             float(req.meeting_bank_lon) if req.meeting_bank_lon is not None else None
         ),
     }
+
+
+def _assert_donor_allowed(
+    db: Session, user_id: int, require_screening: bool = True
+) -> None:
+    """Refuse a donation step from a donor who is locked, over-age or unscreened."""
+    donor = db.query(DonorProfile).filter(DonorProfile.user_id == user_id).first()
+    if not donor:
+        raise HTTPException(
+            status_code=400,
+            detail="Enrol as a donor volunteer before responding to requests.",
+        )
+    if refresh_donor_state(db, donor):
+        db.commit()
+    locked = lock_block_reason(donor)
+    if locked:
+        raise HTTPException(status_code=403, detail=locked)
+    resting = cooldown_block_reason(donor)
+    if resting:
+        raise HTTPException(status_code=409, detail=resting)
+    if require_screening:
+        reason = donation_block_reason(donor)
+        if reason:
+            raise HTTPException(status_code=403, detail=reason)
+
+
+_COMPLETED_MESSAGE = (
+    "A donor has confirmed their donation for your request. "
+    "Thank you for using IBDMS."
+)
+
+
+def _push_donation_completed(match: DonorMatchResponse, req: BloodRequest) -> None:
+    """Tell the recipient's open app the moment the donation is recorded."""
+    hub.enqueue(
+        req.recipient_user_id,
+        {
+            "type": "donation_completed",
+            "match_id": match.match_id,
+            "request_id": req.request_id,
+            "message": _COMPLETED_MESSAGE,
+        },
+    )
 
 
 def _new_donation_code() -> str:
@@ -389,6 +492,9 @@ def donor_accept_match(
     if match.donor_user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Not your match invitation.")
 
+    if match.status == "FOUND":
+        _assert_donor_allowed(db, current_user["user_id"])
+
     # Lock the request row so two donors cannot both take the last unit.
     req = (
         db.query(BloodRequest)
@@ -408,13 +514,14 @@ def donor_accept_match(
             message="You already accepted this request.",
             recipient_contact=_recipient_contact(db, req),
         )
+    if match.status == "EXPIRED" and match.expires_at is not None:
+        raise HTTPException(status_code=410, detail="This invitation has expired.")
     if match.status != "FOUND":
         raise HTTPException(status_code=400, detail=f"This invitation is {match.status}.")
 
     now = datetime.utcnow()
     if match.expires_at is not None and match.expires_at <= now:
         match.status = "EXPIRED"
-        match.expires_at = None
         db.commit()
         raise HTTPException(status_code=410, detail="This invitation has expired.")
     if req.status != "Pending":
@@ -450,6 +557,8 @@ def volunteer_for_request(
             status_code=400,
             detail="Enrol as a donor volunteer before responding to requests.",
         )
+
+    _assert_donor_allowed(db, user_id)
 
     cooldown = get_donor_cooldown(donor)
     if cooldown.get("is_in_cooldown"):
@@ -514,6 +623,15 @@ def volunteer_for_request(
             recipient_contact=_recipient_contact(db, req),
         )
 
+    # An invitation that ran out of time cannot be taken up by volunteering.
+    if match and match.expires_at is not None and (
+        match.status == "EXPIRED"
+        or (match.status == "FOUND" and match.expires_at <= datetime.utcnow())
+    ):
+        match.status = "EXPIRED"
+        db.commit()
+        raise HTTPException(status_code=410, detail="This invitation has expired.")
+
     deadline = datetime.utcnow() + timedelta(seconds=DONOR_RESPONSE_SECONDS)
     if match is None:
         match = DonorMatchResponse(
@@ -567,13 +685,14 @@ def reject_match(
 
 @router.post("/matches/{match_id}/complete", response_model=MatchActionResponseDTO)
 def complete_match(
+    background_tasks: BackgroundTasks,
     match_id: int,
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
     match = db.query(DonorMatchResponse).filter(
         DonorMatchResponse.match_id == match_id
-    ).first()
+    ).with_for_update().first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found.")
 
@@ -582,6 +701,14 @@ def complete_match(
     if user_id not in (match.donor_user_id, req.recipient_user_id):
         raise HTTPException(status_code=403, detail="Not authorized for this match.")
 
+    # The donor must prove the hand-off with the code (verify-donation).
+    if user_id != req.recipient_user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Donors confirm a donation with the recipient's 6-digit code.",
+        )
+    if match.status == "ACCEPTED":
+        _assert_donor_allowed(db, match.donor_user_id, require_screening=False)
     if match.status != "ACCEPTED":
         raise HTTPException(status_code=400, detail="Only ACCEPTED matches can be completed.")
 
@@ -590,6 +717,8 @@ def complete_match(
     match.donation_code = None  # code consumed once the donation is recorded
     record_completed_donation(db, match, req)
     db.commit()
+    _push_donation_completed(match, req)
+    schedule_donation_completed_emails(background_tasks, db, match, req)
 
     authorized = to_authorized_donor(db, match, req)
     return MatchActionResponseDTO(
@@ -602,6 +731,7 @@ def complete_match(
 
 @router.post("/matches/{match_id}/verify-donation", response_model=MatchActionResponseDTO)
 def verify_donation(
+    background_tasks: BackgroundTasks,
     match_id: int,
     payload: VerifyDonationSchema,
     db: Session = Depends(get_db),
@@ -615,7 +745,7 @@ def verify_donation(
     """
     match = db.query(DonorMatchResponse).filter(
         DonorMatchResponse.match_id == match_id
-    ).first()
+    ).with_for_update().first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found.")
     if match.donor_user_id != current_user["user_id"]:
@@ -631,6 +761,8 @@ def verify_donation(
             status=match.status,
             message="This donation has already been confirmed.",
         )
+    if match.status == "ACCEPTED":
+        _assert_donor_allowed(db, current_user["user_id"], require_screening=False)
     if match.status != "ACCEPTED":
         raise HTTPException(
             status_code=400,
@@ -654,6 +786,8 @@ def verify_donation(
     match.donation_code = None  # single-use
     record_completed_donation(db, match, req)
     db.commit()
+    _push_donation_completed(match, req)
+    schedule_donation_completed_emails(background_tasks, db, match, req)
 
     return MatchActionResponseDTO(
         match_id=match.match_id,

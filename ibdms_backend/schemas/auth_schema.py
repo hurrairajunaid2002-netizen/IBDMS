@@ -23,7 +23,7 @@ class UserRegisterSchema(BaseModel):
     gender: str = Field(..., description="Male or Female")
 
     # Optional donor-profile bootstrap fields (GPS captured on mobile).
-    weight_kg: Optional[float] = Field(None, ge=30.0)
+    weight_kg: float = Field(..., ge=25.0, le=250.0)
     dob: Optional[str] = Field(None, description="YYYY-MM-DD")
     gps_latitude: Optional[float] = 24.8607
     gps_longitude: Optional[float] = 67.0011
@@ -76,8 +76,16 @@ class CompleteProfileSchema(BaseModel):
     phone_number: str = Field(..., min_length=7, max_length=20)
     blood_group: str = Field(..., max_length=5)
     gender: Optional[str] = Field(None, description="Male or Female")
-    weight_kg: Optional[float] = None
+    weight_kg: float = Field(..., ge=25.0, le=250.0)
     dob: Optional[str] = None
+
+    @field_validator("blood_group")
+    @classmethod
+    def validate_blood_group(cls, v: str) -> str:
+        valid = {"A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"}
+        if v.upper() not in valid:
+            raise ValueError(f"Blood group must be one of: {', '.join(sorted(valid))}")
+        return v.upper()
 
     @field_validator("gender")
     @classmethod

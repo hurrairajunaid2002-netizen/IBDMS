@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_config.dart';
+import 'widgets/donation_restriction_dialog.dart';
 
 /// Donor and recipient history in one place (mobile app and web share it).
 ///
@@ -13,7 +16,10 @@ import 'api_config.dart';
 class HistoryScreen extends StatefulWidget {
   final String token;
 
-  const HistoryScreen({super.key, required this.token});
+  /// Replaces the server in widget tests.
+  final Future<Map<String, dynamic>> Function(String path)? fetcher;
+
+  const HistoryScreen({super.key, required this.token, this.fetcher});
 
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
@@ -31,20 +37,56 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _load();
   }
 
-  Future<Map<String, dynamic>> _get(String path) async {
+  static const _attempts = 3;
+
+  /// One try against the server.
+  Future<Map<String, dynamic>> _request(String path) async {
+    final fetcher = widget.fetcher;
+    if (fetcher != null) return fetcher(path);
     final res = await http
         .get(Uri.parse('${ApiConfig.baseUrl}$path'),
             headers: ApiConfig.authHeaders(widget.token))
-        .timeout(const Duration(seconds: 15));
-    if (res.statusCode != 200) {
-      throw Exception('Server returned ${res.statusCode}');
-    }
+        .timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200) throw _ServerError(res.statusCode);
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
+  /// Tries again after a dropped or slow connection. A refusal from the server
+  /// (expired sign-in, bad request) is not retried.
+  Future<Map<String, dynamic>> _get(String path) async {
+    for (var attempt = 1;; attempt++) {
+      try {
+        return await _request(path);
+      } catch (e) {
+        final refused = e is _ServerError && e.status < 500;
+        if (refused || attempt == _attempts || !mounted) rethrow;
+        await Future<void>.delayed(Duration(seconds: attempt));
+      }
+    }
+  }
+
+  /// Says what actually went wrong, so a screenshot is enough to diagnose it.
+  String _describe(Object e) {
+    if (e is _ServerError) {
+      return e.status == 401
+          ? 'Your sign-in has expired. Please sign out and sign in again.'
+          : 'The server could not load your history (error ${e.status}).';
+    }
+    if (e is TimeoutException) {
+      return 'The server took too long to answer. Check your internet and retry.';
+    }
+    if (e is FormatException) {
+      return 'The server sent an unreadable reply. Please retry.';
+    }
+    return 'Could not reach the server. Check your internet and retry.\n\n'
+        'Details: ${e.runtimeType}';
+  }
+
+  bool _loaded = false;
+
   Future<void> _load() async {
     setState(() {
-      _loading = true;
+      _loading = !_loaded;
       _error = null;
     });
     try {
@@ -56,14 +98,59 @@ class _HistoryScreenState extends State<HistoryScreen> {
       setState(() {
         _donor = results[0];
         _recipient = results[1];
+        _loaded = true;
         _loading = false;
       });
+      _showRestrictionIfNew();
     } catch (e) {
+      debugPrint('History load failed: $e');
       if (!mounted) return;
+      final message = _describe(e);
       setState(() {
-        _error = 'Could not load history. Check your connection and retry.';
+        // History already on screen stays there if only a refresh failed.
+        if (!_loaded) _error = message;
         _loading = false;
       });
+      if (_loaded) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+      }
+    }
+  }
+
+  bool _checkingRestriction = false;
+
+  /// Pops up once per donation while the donor is still resting. A failure here
+  /// never affects the history itself.
+  Future<void> _showRestrictionIfNew() async {
+    if (_checkingRestriction) return;
+    final donations = _list(_donor, 'donations');
+    if (donations.isEmpty) return;
+    _checkingRestriction = true;
+    try {
+      final key = 'restriction_seen_${donations.first['donation_id']}';
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(key) == true) return;
+      final status = await _request('/api/donor/cooldown');
+      if (!mounted || status['is_in_cooldown'] != true) return;
+      final last = DateTime.parse(status['last_donation_date'] as String);
+      final until = DateTime.parse(status['eligible_date'] as String);
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => DonationRestrictionDialog(
+          restrictionDays: DateTime.utc(until.year, until.month, until.day)
+              .difference(DateTime.utc(last.year, last.month, last.day))
+              .inDays,
+          daysRemaining: status['days_remaining'] as int,
+          eligibleDate: status['eligible_date'] as String,
+        ),
+      );
+      await prefs.setBool(key, true);
+    } catch (_) {
+      // Try again on the next visit.
+    } finally {
+      _checkingRestriction = false;
     }
   }
 
@@ -157,6 +244,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
       ),
     );
   }
+}
+
+class _ServerError implements Exception {
+  final int status;
+  const _ServerError(this.status);
+
+  @override
+  String toString() => 'Server returned $status';
 }
 
 class _Entry {

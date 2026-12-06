@@ -1,0 +1,47 @@
+[
+  {
+    "id": "chronic_disease_diabetes_donation",
+    "title": "Diabetes and blood donation",
+    "tags": ["diabetes", "diabetic", "blood sugar"],
+    "content": "People with well-controlled type 2 diabetes (managed by diet, tablets, or in many policies even insulin) are often eligible to donate, provided they have no complications such as significant kidney disease, nerve damage or eye disease, and their blood sugar is stable. Some blood services are more cautious with insulin-dependent diabetes due to a theoretical risk of low blood sugar after donation. Disclosure of diabetes status and current medications to the screening staff is required, and the final decision rests with the collection centre physician based on current health status, not on having diabetes alone.",
+    "source": "American Red Cross",
+    "url": "https://www.redcrossblood.org/donate-blood/how-to-donate/eligibility-requirements.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "chronic_disease_hypertension_donation",
+    "title": "Hypertension, heart conditions and blood donation",
+    "tags": ["hypertension", "blood pressure", "heart disease"],
+    "content": "Controlled high blood pressure on medication is generally compatible with donating, as long as the reading on the day falls within the collection centre's accepted range; a reading outside that range on the day leads to a temporary deferral until it's better controlled. A history of heart attack, stroke, significant heart surgery, or implanted devices such as pacemakers commonly leads to permanent deferral at many blood services due to the physical stress of donation, though policies vary — the screening physician makes the final call based on current guidelines and the donor's specific history.",
+    "source": "American Red Cross",
+    "url": "https://www.redcrossblood.org/donate-blood/how-to-donate/eligibility-requirements.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "pregnancy_breastfeeding_donation",
+    "title": "Pregnancy, postpartum and breastfeeding donation rules",
+    "tags": ["pregnancy", "breastfeeding", "postpartum"],
+    "content": "Pregnant women are deferred from donating blood for the duration of pregnancy, mainly to protect the mother's iron reserves and blood volume for the pregnancy itself. Most blood services require a waiting period after delivery (commonly around 6 months) and/or after stopping breastfeeding (commonly around 6 weeks) before resuming donation, though exact periods vary by blood service. Donating during menstruation is generally considered acceptable if the donor feels well and haemoglobin is adequate — it is a personal choice, not a medical restriction, though donors with heavy periods should be mindful of their iron levels.",
+    "source": "American Red Cross",
+    "url": "https://www.redcrossblood.org/donate-blood/how-to-donate/eligibility-requirements.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "pakistan_blood_transfusion_context",
+    "title": "Blood transfusion authority and context in Pakistan",
+    "tags": ["pakistan", "local context", "blood transfusion authority"],
+    "content": "In Pakistan, blood transfusion services are regulated through provincial Blood Transfusion Authorities (for example the Punjab Blood Transfusion Authority and equivalents in other provinces), which license and oversee blood banks and set safety standards aligned with national and WHO guidance. Thalassaemia and other inherited blood disorders create substantial chronic transfusion demand in the country, which is part of why systems that help connect donors with patients efficiently, like IBDMS, are valuable locally. For authoritative, locally applicable eligibility rules, deferral periods, or safety requirements, users should check with their nearest licensed blood bank or the relevant provincial Blood Transfusion Authority, since exact criteria can differ from the general international guidance summarised in this assistant's knowledge base.",
+    "source": "Provincial Blood Transfusion Authorities (Pakistan) / WHO regional guidance",
+    "url": "https://www.who.int/pakistan",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "emergency_recognition",
+    "title": "Recognising a medical emergency related to bleeding or transfusion",
+    "tags": ["emergency", "severe bleeding", "anaphylaxis", "shock"],
+    "content": "Certain situations require immediate emergency medical care rather than general information: uncontrolled or heavy bleeding that does not stop with firm direct pressure; difficulty breathing or significant shortness of breath; loss of consciousness or severe confusion; signs of shock (very pale or clammy skin, rapid weak pulse, dizziness/fainting, cold extremities); signs of a severe allergic reaction (facial/throat swelling, widespread hives with breathlessness, sudden collapse); and any new severe symptom (fever, chills, chest/back pain, breathlessness) during or shortly after a blood transfusion, which could indicate a serious transfusion reaction. In any of these situations, the correct action is to seek emergency medical help immediately (call local emergency services or go to the nearest hospital/emergency department) — these situations should not be managed through self-care or general advice.",
+    "source": "WHO / NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/blood-transfusion",
+    "last_verified": "2026-12-04"
+  }
+]

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'api_config.dart';
+import 'utils/eligibility_answers.dart';
 
 /// AI Health Chatbot
 /// — 5-step guided eligibility assessment (state machine, runs offline)
@@ -33,6 +34,8 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   int _step = 0;
   bool _assessmentActive = false;
   final Map<String, dynamic> _answers = {};
+  bool _nextQuestionPending = false;
+  int _assessmentRun = 0; // changes whenever a check starts or is abandoned
   static const int _totalSteps = 5;
 
   // ── Quick-reply chips shown in idle mode ──────────────────────────────────
@@ -81,6 +84,17 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     );
   }
 
+  void _resetConversation() {
+    setState(() {
+      _assessmentActive = false;
+      _step = 0;
+      _answers.clear();
+      _assessmentRun++;
+      _nextQuestionPending = false;
+      _showWelcome();
+    });
+  }
+
   // ── Message helpers ───────────────────────────────────────────────────────
 
   void _addBot(String text, {bool isIntro = false}) {
@@ -113,12 +127,14 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
       _assessmentActive = true;
       _step = 1;
       _answers.clear();
+      _assessmentRun++;
+      _nextQuestionPending = false;
     });
     _addBot(_questionForStep(1));
   }
 
   String _questionForStep(int s) => switch (s) {
-        1 => 'Have you donated **whole blood in the last 56 days**?\n'
+        1 => 'Have you **donated blood in the last 56 days**?\n' 'This means a normal blood donation, not only platelets or plasma.\n'
             '_(Reply: yes / no)_',
         2 => 'What is your current **weight in kg**?\n'
             '_(Type a number, e.g. 68)_',
@@ -134,6 +150,8 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   Future<void> _handleUserInput(String raw) async {
     final text = raw.trim();
     if (text.isEmpty) return;
+    // Wait for the next question to appear before taking another answer.
+    if (_assessmentActive && _nextQuestionPending) return;
     _input.clear();
     _addUser(text);
 
@@ -145,16 +163,27 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   }
 
   void _processAnswer(String answer) async {
-    final lower = answer.toLowerCase();
+    if (isCancelRequest(answer)) {
+      setState(() {
+        _assessmentActive = false;
+        _step = 0;
+        _answers.clear();
+      });
+      _addBot('Eligibility check cancelled. No result was recorded. Tap '
+          '**Start Eligibility Check** whenever you are ready.');
+      return;
+    }
 
     switch (_step) {
       case 1:
-        _answers['donated_recently'] = lower.contains('yes');
+        final reply = parseYesNo(answer);
+        if (!reply.isValid) return _askAgain(reply.error!);
+        _answers['donated_recently'] = reply.value;
         if (_answers['donated_recently'] as bool) {
           _finishWithResult(
             eligible: false,
             reason: '⛔  You need to wait at least **56 days** (8 weeks) '
-                'between whole-blood donations.\n\n'
+                'between normal blood donations.\n\n'
                 'Your haemoglobin and iron stores need that time to fully '
                 'replenish. Please check back once the cooling period has passed.',
           );
@@ -162,14 +191,15 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
         }
 
       case 2:
-        final w =
-            double.tryParse(answer.replaceAll(RegExp(r'[^0-9.]'), ''));
+        final reply = parseWeightKg(answer);
+        if (!reply.isValid) return _askAgain(reply.error!);
+        final w = reply.value!;
         _answers['weight_kg'] = w;
-        if (w == null || w < 50) {
+        if (w < 50) {
           _finishWithResult(
             eligible: false,
             reason: '⛔  The minimum donor weight is **50 kg**.\n\n'
-                'Your current weight (${w?.toStringAsFixed(1) ?? 'unknown'} kg) '
+                'Your current weight (${w.toStringAsFixed(1)} kg) '
                 'is below the threshold required to safely tolerate the blood '
                 'drawn. Focus on a nutritious diet and try again when you reach 50 kg.',
           );
@@ -177,23 +207,25 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
         }
 
       case 3:
-        final age =
-            int.tryParse(answer.replaceAll(RegExp(r'[^0-9]'), ''));
+        final reply = parseAgeYears(answer);
+        if (!reply.isValid) return _askAgain(reply.error!);
+        final age = reply.value!;
         _answers['age'] = age;
-        if (age == null || age < 18 || age > 65) {
+        if (age < 18 || age >= 50) {
           _finishWithResult(
             eligible: false,
-            reason: '⛔  The eligible donor age range is **18–65 years**.\n\n'
-                'Your age (${age ?? '?'} years) is outside the accepted range. '
-                'Some centres accept donors under 18 with parental consent or '
-                'healthy adults over 65 on a case-by-case basis — '
-                'contact your nearest blood bank for guidance.',
+            reason: '⛔  The eligible donor age range is **18–49 years**.\n\n'
+                'Your age ($age years) is outside the accepted range. '
+                'Anyone aged 50 or above cannot donate, but can still request '
+                'blood.',
           );
           return;
         }
 
       case 4:
-        _answers['illness_recent'] = lower.contains('yes');
+        final reply = parseYesNo(answer);
+        if (!reply.isValid) return _askAgain(reply.error!);
+        _answers['illness_recent'] = reply.value;
         if (_answers['illness_recent'] as bool) {
           _finishWithResult(
             eligible: false,
@@ -207,7 +239,9 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
         }
 
       case 5:
-        _answers['surgery_recent'] = lower.contains('yes');
+        final reply = parseYesNo(answer);
+        if (!reply.isValid) return _askAgain(reply.error!);
+        _answers['surgery_recent'] = reply.value;
         if (_answers['surgery_recent'] as bool) {
           _finishWithResult(
             eligible: false,
@@ -222,12 +256,24 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     }
 
     if (_step < _totalSteps) {
-      setState(() => _step++);
+      final run = _assessmentRun;
+      setState(() {
+        _step++;
+        _nextQuestionPending = true;
+      });
       await Future.delayed(const Duration(milliseconds: 350));
+      if (!mounted || run != _assessmentRun) return;
+      _nextQuestionPending = false;
       _addBot(_questionForStep(_step));
     } else {
       _finishWithResult(eligible: true);
     }
+  }
+
+  /// Stays on the current question until it gets a usable answer.
+  void _askAgain(String reason) {
+    _addBot('$reason\n\n${_questionForStep(_step)}\n\n'
+        '_Type **cancel** to leave the eligibility check._');
   }
 
   void _finishWithResult({required bool eligible, String? reason}) {
@@ -241,7 +287,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
         'Summary of your responses:\n'
         '• No donation in the past 56 days ✓\n'
         '• Weight ≥ 50 kg ✓\n'
-        '• Age within 18–65 years ✓\n'
+        '• Age within 18–49 years ✓\n'
         '• No active illness in the past 7 days ✓\n'
         '• No major surgery or transfusion in the past 12 months ✓\n\n'
         '**Next step:** Visit a certified blood bank for official medical '
@@ -259,15 +305,30 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   Future<void> _queryBackend(String message) async {
     setState(() => _botTyping = true);
     try {
+      // Send the last few turns so the assistant can resolve follow-ups like
+      // "what causes it?" referring back to the previous answer.
+      final recentHistory = _messages
+          .where((m) => !m.isIntro)
+          .toList()
+          .reversed
+          .take(8)
+          .toList()
+          .reversed
+          .map((m) => {'role': m.isUser ? 'user' : 'assistant', 'content': m.text})
+          .toList();
+
       // POST with the auth token so the assistant can also answer questions
       // about the signed-in user's own requests, eligibility and history.
       final res = await http
           .post(
             Uri.parse('${ApiConfig.baseUrl}/api/chatbot/message'),
             headers: ApiConfig.authHeaders(widget.token),
-            body: json.encode({'message': message}),
+            body: json.encode({'message': message, 'history': recentHistory}),
           )
-          .timeout(const Duration(seconds: 12));
+          // Worst case the backend tries a primary LLM call then a fallback
+          // model call (up to ~12s each) before giving up, so this must
+          // comfortably exceed that.
+          .timeout(const Duration(seconds: 30));
       if (!mounted) return;
       if (res.statusCode == 200) {
         final data = json.decode(res.body);
@@ -316,12 +377,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
                 IconButton(
                   tooltip: 'Reset conversation',
                   icon: const Icon(Icons.refresh),
-                  onPressed: () => setState(() {
-                    _assessmentActive = false;
-                    _step = 0;
-                    _answers.clear();
-                    _showWelcome();
-                  }),
+                  onPressed: _resetConversation,
                 ),
               ],
             ),
@@ -350,12 +406,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
                   IconButton(
                     tooltip: 'Reset conversation',
                     icon: const Icon(Icons.refresh, color: Colors.white),
-                    onPressed: () => setState(() {
-                      _assessmentActive = false;
-                      _step = 0;
-                      _answers.clear();
-                      _showWelcome();
-                    }),
+                    onPressed: _resetConversation,
                   ),
                 ],
               ),

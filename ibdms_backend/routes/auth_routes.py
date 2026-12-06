@@ -185,7 +185,7 @@ def complete_profile(
     try:
         return auth_controller.complete_profile(db, current_user["user_id"], payload)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404 if str(exc) == "User not found." else 400, detail=str(exc))
 
 
 # ── Role Selection (onboarding) ───────────────────────────────────────────────

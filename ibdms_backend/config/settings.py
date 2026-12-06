@@ -18,6 +18,7 @@ PORT: int = int(os.getenv("PORT", "5000"))
 NGROK_BASE_URL: str = (os.getenv("NGROK_BASE_URL") or "").strip().rstrip("/")
 GOOGLE_CLIENT_ID: str = os.getenv("GOOGLE_CLIENT_ID", "")
 JWT_SECRET: str = os.getenv("JWT_SECRET", "SUPER_SECRET_COMP_SCI_KEY")
+GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
 
 
 def get_public_base_url() -> str:

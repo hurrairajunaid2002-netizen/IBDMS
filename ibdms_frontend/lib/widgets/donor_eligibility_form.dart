@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../utils/eligibility_answers.dart';
+
 /// Mandatory donor-eligibility questionnaire.
 ///
 /// Shown whenever a user switches to / enrols in the Donor section. The user
 /// MUST answer every critical criterion before they can join the active
 /// matching pool. The questions mirror the chatbot's guided eligibility flow:
-///   • Age 18–65          • Weight ≥ 50 kg
+///   • Age 18–49          • Weight ≥ 50 kg
 ///   • No donation in the last 56 days (health-recovery deferral)
 ///   • No fever / infection in the past 7 days
 ///   • No major surgery / transfusion in the last 12 months
@@ -21,17 +23,25 @@ class DonorEligibilityForm extends StatefulWidget {
   /// decide which sex-specific questions appear. Null → the user picks here.
   final String? gender;
 
-  const DonorEligibilityForm({super.key, this.gender});
+  /// Values already on file, used to pre-fill the form.
+  final String? initialDob;
+  final String? initialBloodGroup;
+
+  const DonorEligibilityForm(
+      {super.key, this.gender, this.initialDob, this.initialBloodGroup});
 
   /// Opens the questionnaire as a modal sheet. Returns the enrolment payload
   /// when the user is eligible and confirms, or `null` if they cancel.
   static Future<Map<String, dynamic>?> show(BuildContext context,
-      {String? gender}) {
+      {String? gender, String? initialDob, String? initialBloodGroup}) {
     return showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => DonorEligibilityForm(gender: gender),
+      builder: (_) => DonorEligibilityForm(
+          gender: gender,
+          initialDob: initialDob,
+          initialBloodGroup: initialBloodGroup),
     );
   }
 
@@ -47,9 +57,9 @@ const _muted = Color(0xFF64748B);
 class _DonorEligibilityFormState extends State<DonorEligibilityForm> {
   static const _bloodGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 
-  String _bloodGroup = 'O+';
-  final _weightCtrl = TextEditingController(text: '65');
-  final _dobCtrl = TextEditingController(text: '1995-01-01');
+  String? _bloodGroup;
+  final _weightCtrl = TextEditingController();
+  final _dobCtrl = TextEditingController();
 
   // Biological sex — pre-filled from registration; decides female questions.
   String? _sex; // 'Male' or 'Female'
@@ -75,7 +85,8 @@ class _DonorEligibilityFormState extends State<DonorEligibilityForm> {
   // Questions asked of every donor.
   static const List<(String, String)> _questions = [
     ('donated_recently',
-        'Have you donated whole blood in the last 56 days?'),
+        'Have you donated blood in the last 56 days? (A normal blood donation, '
+            'not only platelets or plasma)'),
     ('recent_illness',
         'In the past 7 days, have you had a fever, cold/flu, or active infection?'),
     ('recent_surgery_or_transfusion',
@@ -96,6 +107,10 @@ class _DonorEligibilityFormState extends State<DonorEligibilityForm> {
   @override
   void initState() {
     super.initState();
+    _dobCtrl.text = widget.initialDob ?? '';
+    if (_bloodGroups.contains(widget.initialBloodGroup)) {
+      _bloodGroup = widget.initialBloodGroup;
+    }
     final g = widget.gender?.trim().toLowerCase();
     if (g == 'male') {
       _sex = 'Male';
@@ -161,16 +176,18 @@ class _DonorEligibilityFormState extends State<DonorEligibilityForm> {
 
   /// Returns a rejection reason, or null if the donor qualifies.
   String? _evaluate() {
+    if (_bloodGroup == null) return 'Please select your blood group.';
     if (_sex == null) return 'Please select your sex.';
 
     final age = _ageFromDob();
     if (age == null) return 'Enter your date of birth as YYYY-MM-DD.';
-    if (age < 18 || age > 65) {
-      return 'Donor age must be between 18 and 65 years (you are $age).';
+    if (age < 18 || age >= 50) {
+      return 'Donor age must be between 18 and 49 years (you are $age).';
     }
 
-    final weight = double.tryParse(_weightCtrl.text.trim());
-    if (weight == null) return 'Enter a valid weight in kg.';
+    final entered = parseWeightKg(_weightCtrl.text);
+    if (!entered.isValid) return entered.error!.replaceAll('**', '');
+    final weight = entered.value!;
     if (weight < 50) return 'Minimum donor weight is 50 kg.';
 
     if (_answers.values.any((v) => v == null)) {
@@ -181,7 +198,7 @@ class _DonorEligibilityFormState extends State<DonorEligibilityForm> {
     }
 
     if (_answers['donated_recently'] == true) {
-      return 'You must wait at least 56 days between whole-blood donations.';
+      return 'You must wait at least 56 days between normal blood donations.';
     }
     if (_answers['recent_illness'] == true) {
       return 'A fever or active infection in the past 7 days disqualifies '
@@ -223,7 +240,7 @@ class _DonorEligibilityFormState extends State<DonorEligibilityForm> {
     final isFemale = _sex == 'Female';
     Navigator.pop(context, <String, dynamic>{
       'blood_group': _bloodGroup,
-      'weight_kg': double.parse(_weightCtrl.text.trim()),
+      'weight_kg': parseWeightKg(_weightCtrl.text).value,
       'dob': _dobCtrl.text.trim(),
       'age': _ageFromDob(),
       'gender': _sex,
@@ -305,7 +322,10 @@ class _DonorEligibilityFormState extends State<DonorEligibilityForm> {
                     items: _bloodGroups
                         .map((g) => DropdownMenuItem(value: g, child: Text(g)))
                         .toList(),
-                    onChanged: (v) => setState(() => _bloodGroup = v!),
+                    onChanged: (v) => setState(() {
+                      _bloodGroup = v;
+                      _blocker = null;
+                    }),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -322,7 +342,7 @@ class _DonorEligibilityFormState extends State<DonorEligibilityForm> {
                     controller: _dobCtrl,
                     keyboardType: TextInputType.datetime,
                     decoration: const InputDecoration(
-                        labelText: 'Date of Birth (YYYY-MM-DD) — age 18–65',
+                        labelText: 'Date of Birth (YYYY-MM-DD) — age 18–49',
                         border: OutlineInputBorder(),
                         hintText: '1995-06-15'),
                     onChanged: (_) => setState(() => _blocker = null),

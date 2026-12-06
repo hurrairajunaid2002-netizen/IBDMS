@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'live_countdown.dart';
 
 import '../services/match_response_service.dart';
 import '../utils/distance_format.dart';
@@ -77,14 +78,17 @@ class MatchDecisionCard extends StatelessWidget {
                           color: Colors.grey[900],
                         ),
                       ),
-                      Text(
-                        accepted
-                            ? distLabel
-                            : secondsLeft != null
-                                ? '$distLabel · ${formatCountdown(secondsLeft)} left to respond'
-                                : distLabel,
-                        style:
-                            TextStyle(fontSize: 12, color: Colors.grey[600]),
+                      LiveCountdown(
+                        seconds: accepted ? null : secondsLeft,
+                        builder: (_, left) => Text(
+                          left == null
+                              ? distLabel
+                              : left == 0
+                                  ? '$distLabel · response time is over'
+                                  : '$distLabel · ${formatCountdown(left)} left to respond',
+                          style:
+                              TextStyle(fontSize: 12, color: Colors.grey[600]),
+                        ),
                       ),
                     ],
                   ),

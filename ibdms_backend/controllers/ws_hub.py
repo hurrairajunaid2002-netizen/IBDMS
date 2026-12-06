@@ -37,7 +37,7 @@ class WsHub:
         """Safe to call from sync code (search pipeline / background worker)."""
         self._queue.append((user_id, payload))
         print(
-            f"[WS] queued → user_id={user_id} type={payload.get('type')} "
+            f"[WS] queued -> user_id={user_id} type={payload.get('type')} "
             f"status={payload.get('status')}",
             flush=True,
         )

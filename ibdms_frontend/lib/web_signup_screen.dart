@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'api_config.dart';
+import 'utils/eligibility_answers.dart';
+import 'widgets/auth_ui.dart';
 import 'web_login_screen.dart';
 
 const _red = Color(0xFFDC2626);
@@ -24,9 +26,11 @@ class _WebSignupScreenState extends State<WebSignupScreen> {
   final _phoneCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
+  final _weightCtrl = TextEditingController();
 
-  String _bloodGroup = 'O+';
+  String? _bloodGroup;
   String? _gender; // 'Male' or 'Female'
+  DateTime? _dob;
   bool _loading = false;
   bool _obscurePass = true;
   bool _obscureConfirm = true;
@@ -39,14 +43,33 @@ class _WebSignupScreenState extends State<WebSignupScreen> {
   @override
   void dispose() {
     _nameCtrl.dispose(); _emailCtrl.dispose(); _phoneCtrl.dispose();
-    _passCtrl.dispose(); _confirmCtrl.dispose();
+    _passCtrl.dispose(); _confirmCtrl.dispose(); _weightCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickDob() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _dob ?? DateTime(now.year - 25),
+      firstDate: DateTime(1900),
+      lastDate: now,
+    );
+    if (picked != null && mounted) setState(() => _dob = picked);
   }
 
   Future<void> _register() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_bloodGroup == null) {
+      setState(() => _error = 'Please select your blood group.');
+      return;
+    }
     if (_gender == null) {
       setState(() => _error = 'Please select your sex.');
+      return;
+    }
+    if (_dob == null) {
+      setState(() => _error = 'Please select your date of birth.');
       return;
     }
     setState(() { _loading = true; _error = null; _success = null; });
@@ -60,7 +83,10 @@ class _WebSignupScreenState extends State<WebSignupScreen> {
           'phone_number': _phoneCtrl.text.trim(),
           'password': _passCtrl.text,
           'blood_group': _bloodGroup,
+          'weight_kg': parseWeightKg(_weightCtrl.text).value,
           'gender': _gender,
+          'dob': '${_dob!.year}-${_dob!.month.toString().padLeft(2, '0')}-'
+              '${_dob!.day.toString().padLeft(2, '0')}',
         }),
       ).timeout(const Duration(seconds: 15));
       if (!mounted) return;
@@ -266,18 +292,16 @@ class _SignupForm extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Create your account',
-              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: _slate900, letterSpacing: -0.5)),
-          const SizedBox(height: 6),
-          Row(children: [
-            Text('Already have an account? ', style: TextStyle(fontSize: 14, color: _slate500)),
-            GestureDetector(
-              onTap: () => Navigator.of(context).pushReplacement(
-                  MaterialPageRoute(builder: (_) => const WebLoginScreen())),
-              child: const Text('Sign in',
-                  style: TextStyle(fontSize: 14, color: _red, fontWeight: FontWeight.w600)),
-            ),
-          ]),
+          AuthModeSwitch(
+            current: AuthMode.register,
+            onSwitch: () => Navigator.of(context)
+                .pushReplacement(authRoute(const WebLoginScreen())),
+          ),
+          const SizedBox(height: 24),
+          const AuthHeading(
+            title: 'Create your account',
+            subtitle: 'One account for requesting blood and donating.',
+          ),
           const SizedBox(height: 28),
 
           // Name + Email row
@@ -316,6 +340,22 @@ class _SignupForm extends StatelessWidget {
           _WebField2(label: 'Phone Number', controller: state._phoneCtrl,
               icon: Icons.phone_outlined, keyboardType: TextInputType.phone,
               validator: (v) => (v == null || v.trim().length < 7) ? 'Invalid phone' : null),
+          const SizedBox(height: 14),
+
+          _WebField2(label: 'Weight (kg)', controller: state._weightCtrl,
+              icon: Icons.monitor_weight_outlined,
+              keyboardType: TextInputType.number,
+              validator: weightFieldError),
+          const SizedBox(height: 14),
+
+          // Date of birth (decides donor age eligibility)
+          OutlinedButton.icon(
+            onPressed: state._pickDob,
+            icon: const Icon(Icons.cake_outlined, size: 18),
+            label: Text(state._dob == null
+                ? 'Select date of birth'
+                : 'Born ${state._dob!.day}/${state._dob!.month}/${state._dob!.year}'),
+          ),
           const SizedBox(height: 14),
 
           // Blood group
@@ -468,12 +508,6 @@ class _SignupForm extends StatelessWidget {
                   : const Text('Create Account',
                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
             ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'By creating an account you agree to our Terms of Service and Privacy Policy.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11, color: _slate500.withValues(alpha: 0.8)),
           ),
         ],
       ),

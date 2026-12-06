@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'api_config.dart';
+import 'utils/eligibility_answers.dart';
 import 'home_hub.dart';
 import 'login_screen.dart';
 import 'web_app_shell.dart';
@@ -30,7 +31,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
   final _phoneCtrl = TextEditingController();
   final _weightCtrl = TextEditingController();
 
-  String _selectedBloodGroup = 'O+';
+  String? _selectedBloodGroup;
   DateTime? _selectedDob;
   bool _loading = false;
   String? _error;
@@ -51,7 +52,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
     final picked = await showDatePicker(
       context: context,
       initialDate: DateTime(now.year - 25),
-      firstDate: DateTime(now.year - 70),
+      firstDate: DateTime(1900),
       lastDate: DateTime(now.year - 16),
     );
     if (picked != null) setState(() => _selectedDob = picked);
@@ -59,13 +60,16 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_selectedDob == null) {
+      setState(() => _error = 'Please select your date of birth.');
+      return;
+    }
     setState(() { _loading = true; _error = null; });
 
     final body = <String, dynamic>{
       'phone_number': _phoneCtrl.text.trim(),
       'blood_group': _selectedBloodGroup,
-      if (_weightCtrl.text.isNotEmpty)
-        'weight_kg': double.tryParse(_weightCtrl.text.trim()),
+      'weight_kg': parseWeightKg(_weightCtrl.text).value,
       if (_selectedDob != null)
         'dob':
             '${_selectedDob!.year}-${_selectedDob!.month.toString().padLeft(2, '0')}-${_selectedDob!.day.toString().padLeft(2, '0')}',
@@ -209,17 +213,20 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                             DropdownMenuItem(value: g, child: Text(g)))
                         .toList(),
                     onChanged: (v) =>
-                        setState(() => _selectedBloodGroup = v!),
+                        setState(() => _selectedBloodGroup = v),
+                    validator: (v) =>
+                        v == null ? 'Please select your blood group' : null,
                   ),
                   const SizedBox(height: 16),
                   TextFormField(
                     controller: _weightCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'Weight (kg)  — optional',
+                      labelText: 'Weight (kg)  *',
                       prefixIcon: Icon(Icons.monitor_weight_outlined),
                     ),
                     keyboardType: TextInputType.number,
                     textInputAction: TextInputAction.done,
+                    validator: weightFieldError,
                   ),
                   const SizedBox(height: 16),
                   ListTile(
@@ -230,7 +237,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                     leading: const Icon(Icons.cake_outlined),
                     title: Text(
                       _selectedDob == null
-                          ? 'Date of Birth — optional'
+                          ? 'Date of Birth — required'
                           : '${_selectedDob!.day}/${_selectedDob!.month}/${_selectedDob!.year}',
                       style: TextStyle(
                           color: _selectedDob == null

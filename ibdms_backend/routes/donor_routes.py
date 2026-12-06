@@ -1,4 +1,4 @@
-from datetime import datetime, date as date_type
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
@@ -29,14 +29,16 @@ class DonorEnrollSchema(BaseModel):
     enter the active matching pool, even if the client-side check is bypassed.
     """
     blood_group: str = Field(..., max_length=5)
-    weight_kg: float = Field(..., ge=30.0)
+    weight_kg: float = Field(..., ge=30.0, le=250.0)
     dob: str = Field(..., description="YYYY-MM-DD")
     gender: Optional[str] = Field(None, description="Male or Female")
     gps_latitude: float = 24.8607
     gps_longitude: float = 67.0011
 
     # ── Critical eligibility criteria (all MUST be satisfied) ──────────────────
-    age: int = Field(..., description="Donor age in whole years")
+    age: Optional[int] = Field(
+        None, description="Ignored: the server derives age from dob"
+    )
     donated_recently: bool = Field(
         ..., description="Donated whole blood within the deferral window"
     )
@@ -65,12 +67,10 @@ class DonorEnrollSchema(BaseModel):
 
 def _check_eligibility(payload: "DonorEnrollSchema") -> Optional[str]:
     """Return a human-readable rejection reason, or None if the donor qualifies."""
-    if payload.age < 18 or payload.age > 65:
-        return "Donor age must be between 18 and 65 years."
     if payload.weight_kg < 50:
         return "Minimum donor weight is 50 kg."
     if payload.donated_recently:
-        return "You must wait at least 56 days between whole-blood donations."
+        return "You must wait at least 56 days between normal blood donations."
     if payload.recent_illness:
         return (
             "Fever, cold, or an active infection in the past 7 days disqualifies "
@@ -126,6 +126,19 @@ def get_donor_profile(
         .filter(DonorProfile.user_id == current_user["user_id"])
         .first()
     )
+    if donor:
+        from controllers.matching_engine import refresh_donor_state
+
+        # Catches donors who aged out, or whose admin lock lapsed.
+        if refresh_donor_state(db, donor):
+            db.commit()
+            db.refresh(donor)
+
+    from controllers.matching_engine import (
+        cooldown_block_reason,
+        lock_block_reason,
+        screening_is_current,
+    )
 
     return {
         "user_id": user.user_id,
@@ -140,6 +153,13 @@ def get_donor_profile(
                 "blood_group": donor.blood_group,
                 "weight_kg": float(donor.weight_kg),
                 "availability_status": donor.availability_status,
+                "is_locked": bool(donor.is_locked),
+                "dob": donor.dob.isoformat() if donor.dob else None,
+                "dob_verified": bool(donor.dob_verified),
+                "block_reason": lock_block_reason(donor),
+                # The questionnaire is not due while the donor is still resting.
+                "needs_screening": not screening_is_current(donor)
+                and not cooldown_block_reason(donor),
                 "last_donation_date": (
                     donor.last_donation_date.isoformat()
                     if donor.last_donation_date
@@ -165,21 +185,86 @@ def enroll_as_donor(
     role — Recipient or Admin) can register a DonorProfile here to volunteer
     as a blood donor.  If a DonorProfile already exists this is a no-op.
     """
+    from controllers.matching_engine import (
+        DONOR_AGE_LIMIT,
+        age_block_reason,
+        cooldown_block_reason,
+        donor_age_years,
+        lock_block_reason,
+        refresh_donor_state,
+        sync_age_lock,
+        withdraw_donor_matches,
+    )
+
+    # Age always comes from the date of birth, never from a client-sent number.
+    try:
+        dob_parsed = datetime.strptime(payload.dob, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Enter date of birth as YYYY-MM-DD.")
+    if dob_parsed > datetime.utcnow().date():
+        raise HTTPException(status_code=422, detail="Date of birth cannot be in the future.")
+
     existing = (
         db.query(DonorProfile)
         .filter(DonorProfile.user_id == current_user["user_id"])
         .first()
     )
     if existing:
+        # If either the stored or the newly declared birth date is over the
+        # limit, the older age wins. An ID-verified date is never replaced.
+        if (
+            not existing.dob_verified
+            and donor_age_years(dob_parsed) >= DONOR_AGE_LIMIT
+            and donor_age_years(existing.dob) < DONOR_AGE_LIMIT
+        ):
+            existing.dob = dob_parsed
+        if refresh_donor_state(db, existing):
+            db.commit()
+        declared = None if existing.dob_verified else age_block_reason(dob_parsed)
+        blocked = lock_block_reason(existing) or declared
+        if blocked:
+            raise HTTPException(status_code=422, detail=blocked)
+
+        resting = cooldown_block_reason(existing)
+        if resting:
+            raise HTTPException(status_code=409, detail=resting)
+
+        # A profile created at signup still has to pass the questionnaire.
+        rejection = _check_eligibility(payload)
+        if rejection:
+            existing.screened_on = None
+            existing.availability_status = "Inactive"
+            withdraw_donor_matches(db, existing.user_id, include_accepted=True)
+            db.commit()
+            raise HTTPException(status_code=422, detail=rejection)
+
+        existing.weight_kg = payload.weight_kg
+        existing.screened_on = datetime.utcnow().date()
+        existing.availability_status = "Active"
+        db.commit()
         return {
-            "message": "Already enrolled as a donor volunteer.",
+            "message": "Eligibility confirmed. You are available to donate.",
             "blood_group": existing.blood_group,
             "availability_status": existing.availability_status,
         }
 
     # Mandatory medical-eligibility gate — block ineligible self-enrolment.
-    rejection = _check_eligibility(payload)
+    rejection = age_block_reason(dob_parsed) or _check_eligibility(payload)
     if rejection:
+        if donor_age_years(dob_parsed) >= DONOR_AGE_LIMIT:
+            # Reaching the limit is permanent (unlike every other deferral, and
+            # unlike being under age), so persist a Locked profile.
+            profile = DonorProfile(
+                user_id=current_user["user_id"],
+                gps_latitude=payload.gps_latitude,
+                gps_longitude=payload.gps_longitude,
+                weight_kg=payload.weight_kg,
+                dob=dob_parsed,
+                haemoglobin_level=13.5,
+            )
+            sync_age_lock(db, profile)
+            db.add(profile)
+            db.commit()
         raise HTTPException(status_code=422, detail=rejection)
 
     from controllers.matching_engine import parse_coords
@@ -189,12 +274,6 @@ def enroll_as_donor(
             status_code=400,
             detail="Invalid donor GPS. Enable location permission and retry enrolment.",
         )
-
-    dob_parsed: date_type = date_type(2000, 1, 1)
-    try:
-        dob_parsed = datetime.strptime(payload.dob, "%Y-%m-%d").date()
-    except ValueError:
-        pass
 
     # Blood group lives on users (single source of truth); sync it from enrolment input.
     owner = db.query(User).filter(User.user_id == current_user["user_id"]).first()
@@ -212,6 +291,7 @@ def enroll_as_donor(
         haemoglobin_level=13.5,
         availability_status="Active",
         is_locked=False,
+        screened_on=datetime.utcnow().date(),
     )
     db.add(profile)
     db.commit()
@@ -321,6 +401,21 @@ def update_availability(
             status_code=404,
             detail="No donor profile found. Enroll first via POST /api/donor/enroll.",
         )
+
+    from controllers.matching_engine import (
+        donation_block_reason,
+        lock_block_reason,
+        refresh_donor_state,
+    )
+
+    if refresh_donor_state(db, donor):
+        db.commit()
+    if payload.status == "Active":
+        reason = donation_block_reason(donor)
+        if reason:
+            raise HTTPException(status_code=422, detail=reason)
+    elif lock_block_reason(donor) and donor.availability_status == "Locked":
+        return {"availability_status": donor.availability_status}
 
     donor.availability_status = payload.status
     db.commit()

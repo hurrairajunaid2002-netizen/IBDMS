@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'api_config.dart';
+import 'widgets/auth_ui.dart';
 import 'web_signup_screen.dart';
 import 'web_app_shell.dart';
 import 'admin_dashboard_screen.dart';
@@ -237,55 +238,32 @@ class _DesktopLayout extends StatelessWidget {
                 ),
                 const SizedBox(height: 20),
                 Text(
-                  'Pakistan\'s first AI-powered blood donor network.\nReal-time GPS matching. Emergency alerts in seconds.',
+                  'A blood donor network for Pakistan.\nGPS-based matching and emergency alerts.',
                   style: TextStyle(
                     fontSize: 15, color: Colors.white.withValues(alpha: 0.8), height: 1.6,
                   ),
                 ),
                 const SizedBox(height: 48),
-                // Testimonial
-                Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '"IBDMS found a compatible donor within 3 minutes during my father\'s emergency surgery. It literally saved his life."',
-                        style: TextStyle(
-                          fontSize: 14, color: Colors.white.withValues(alpha: 0.9),
-                          fontStyle: FontStyle.italic, height: 1.6,
-                        ),
+                for (final (icon, text) in const [
+                  (Icons.location_on_outlined, 'Finds compatible donors near you'),
+                  (Icons.health_and_safety_outlined, 'Eligibility check for donors aged 18–49'),
+                  (Icons.pin_outlined, 'Donations confirmed with a one-time code'),
+                  (Icons.event_available_outlined, '56-day recovery period applied automatically'),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Row(children: [
+                      Icon(icon, color: Colors.white, size: 20),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(text,
+                            style: TextStyle(
+                                fontSize: 14,
+                                color: Colors.white.withValues(alpha: 0.9))),
                       ),
-                      const SizedBox(height: 12),
-                      Row(children: [
-                        CircleAvatar(
-                          radius: 16,
-                          backgroundColor: Colors.white.withValues(alpha: 0.3),
-                          child: const Text('A', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                        ),
-                        const SizedBox(width: 10),
-                        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('Ahmed R.', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
-                          Text('Karachi, Pakistan', style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 11)),
-                        ]),
-                      ]),
-                    ],
+                    ]),
                   ),
-                ),
                 const Spacer(),
-                // Stats
-                Row(children: [
-                  _BrandStat('10k+', 'Donors'),
-                  const SizedBox(width: 32),
-                  _BrandStat('< 5min', 'Match Time'),
-                  const SizedBox(width: 32),
-                  _BrandStat('96.4%', 'Success'),
-                ]),
                 const SizedBox(height: 8),
               ],
             ),
@@ -308,23 +286,6 @@ class _DesktopLayout extends StatelessWidget {
             ),
           ),
         ),
-      ],
-    );
-  }
-}
-
-class _BrandStat extends StatelessWidget {
-  final String value;
-  final String label;
-  const _BrandStat(this.value, this.label);
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
-        Text(label, style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.7))),
       ],
     );
   }
@@ -372,18 +333,16 @@ class _LoginForm extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Welcome back',
-              style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: _slate900, letterSpacing: -0.5)),
-          const SizedBox(height: 6),
-          Row(children: [
-            Text('Don\'t have an account? ', style: TextStyle(fontSize: 14, color: _slate500)),
-            GestureDetector(
-              onTap: () => Navigator.of(context).pushReplacement(
-                  MaterialPageRoute(builder: (_) => const WebSignupScreen())),
-              child: const Text('Sign up',
-                  style: TextStyle(fontSize: 14, color: _red, fontWeight: FontWeight.w600)),
-            ),
-          ]),
+          AuthModeSwitch(
+            current: AuthMode.signIn,
+            onSwitch: () => Navigator.of(context)
+                .pushReplacement(authRoute(const WebSignupScreen())),
+          ),
+          const SizedBox(height: 24),
+          const AuthHeading(
+            title: 'Welcome back',
+            subtitle: 'Sign in to request blood or respond as a donor.',
+          ),
           const SizedBox(height: 32),
 
           // Email
@@ -459,17 +418,7 @@ class _LoginForm extends StatelessWidget {
                   : const Text('Sign In', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
             ),
           ),
-          const SizedBox(height: 12),
-          TextButton.icon(
-            onPressed: () => AdminGatewaySheet.show(context),
-            icon: Icon(Icons.admin_panel_settings_outlined,
-                size: 18, color: _slate500),
-            label: Text(
-              'Administrator access',
-              style: TextStyle(fontSize: 13, color: _slate500),
-            ),
-          ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
 
           // Divider
           Row(children: [
@@ -503,13 +452,15 @@ class _LoginForm extends StatelessWidget {
                     ]),
             ),
           ),
-          const SizedBox(height: 28),
-
-          // Privacy note
-          Text(
-            'By signing in you agree to our Terms of Service and Privacy Policy.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11, color: _slate500.withValues(alpha: 0.8)),
+          const SizedBox(height: 12),
+          TextButton.icon(
+            onPressed: () => AdminGatewaySheet.show(context),
+            icon: Icon(Icons.admin_panel_settings_outlined,
+                size: 18, color: _slate500),
+            label: Text(
+              'Administrator access',
+              style: TextStyle(fontSize: 13, color: _slate500),
+            ),
           ),
         ],
       ),

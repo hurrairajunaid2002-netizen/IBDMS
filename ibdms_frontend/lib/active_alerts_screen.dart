@@ -9,7 +9,11 @@ import 'services/live_match_sync.dart';
 import 'services/match_response_service.dart';
 import 'widgets/donor_contact_block.dart';
 import 'widgets/donor_eligibility_form.dart';
+import 'widgets/donation_success_dialog.dart';
+import 'widgets/donor_alert_host.dart';
+import 'widgets/live_countdown.dart';
 import 'widgets/match_found_overlay.dart';
+import 'history_screen.dart';
 
 /// Active Alerts feed — open to ALL authenticated users.
 ///
@@ -55,6 +59,11 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   // ── Availability ──────────────────────────────────────────────────────────
   bool _available = true;
   bool _togglingAvailability = false;
+  bool _donorLocked = false; // barred by age limit or administrator
+  bool _needsScreening = false; // questionnaire missing or out of date
+  String? _blockReason;
+  String? _dob;
+  String? _bloodGroupOnFile;
 
   // ── Alerts ────────────────────────────────────────────────────────────────
   bool _loading = false;
@@ -68,12 +77,13 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    DonorAlertBus.changes.addListener(_onLiveAlert);
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _hasDonorProfile && _available) {
+    if (state == AppLifecycleState.resumed) {
       _pollAlertFeed();
       _loadAlerts();
     }
@@ -82,9 +92,14 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    DonorAlertBus.changes.removeListener(_onLiveAlert);
     _refreshTimer?.cancel();
     _liveSync.stopPolling();
     super.dispose();
+  }
+
+  void _onLiveAlert() {
+    if (mounted) _loadAlerts();
   }
 
   Future<void> _bootstrap() async {
@@ -101,16 +116,17 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   }
 
   void _startLiveFeedPolling() {
-    if (!_hasDonorProfile || !_available || _inCooldown) return;
+    // Runs for everyone: donor-only alert types are already scoped server
+    // side, and recipients need this to be notified when their donor
+    // confirms a donation (donation_completed).
     _liveSync.startPolling(
-      isActive: () =>
-          mounted && _hasDonorProfile && _available && !_inCooldown,
+      isActive: () => mounted,
       pollOnce: _pollAlertFeed,
     );
   }
 
   Future<void> _pollAlertFeed() async {
-    if (!_hasDonorProfile || !_available || !mounted) return;
+    if (!mounted) return;
     try {
       final seen = _liveSync.seenAlertIds.join(',');
       final uri = Uri.parse(
@@ -131,42 +147,47 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
         for (final alert in newAlerts) {
           final alertId = alert['alert_id']?.toString();
           if (alertId != null) _liveSync.markAlertSeen(alertId);
+          // New invitations and completed donations are announced app-wide
+          // by DonorAlertHost; the list here carries Accept / Decline.
+          if (alert['alert_type']?.toString() == 'donation_completed' ||
+              (alert['alert_type']?.toString() == 'donor_match' &&
+                  alert['status']?.toString() == 'FOUND')) {
+            continue;
+          }
           await MatchFoundOverlay.notifyUser();
           if (!mounted) return;
-          final matchId = alert['match_id'] as int?;
-          final isInvite = alert['status']?.toString() == 'FOUND' && matchId != null;
-          final choice = await showDialog<String>(
+
+          if (alert['alert_type']?.toString() == 'donor_withdrawn') {
+            await showDialog<void>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: Text(alert['title']?.toString() ?? 'Donor unavailable'),
+                content: Text(alert['message']?.toString() ?? ''),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('OK'),
+                  ),
+                ],
+              ),
+            );
+            continue;
+          }
+
+          await showDialog<void>(
             context: context,
-            barrierDismissible: !isInvite,
             builder: (ctx) => AlertDialog(
               title: Text(alert['title']?.toString() ?? 'Urgent request nearby'),
               content: Text(alert['message']?.toString() ?? ''),
               actions: [
-                if (isInvite)
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, 'decline'),
-                    child: const Text('Decline'),
-                  ),
                 TextButton(
                   onPressed: () => Navigator.pop(ctx),
                   child: const Text('View in list'),
                 ),
-                if (isInvite)
-                  ElevatedButton(
-                    onPressed: () => Navigator.pop(ctx, 'accept'),
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.green[700]),
-                    child: const Text('Accept'),
-                  ),
               ],
             ),
           );
           if (!mounted) return;
-          if (choice == 'accept' && matchId != null) {
-            await _acceptMatch(matchId);
-          } else if (choice == 'decline' && matchId != null) {
-            await _declineMatch(matchId);
-          }
         }
         await _loadAlerts();
       }
@@ -255,7 +276,14 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
           _gender = data['gender']?.toString();
           if (_hasDonorProfile) {
             final dp = data['donor_profile'] as Map;
-            _available = dp['availability_status'] == 'Active';
+            _needsScreening = dp['needs_screening'] == true;
+            _blockReason = dp['block_reason']?.toString();
+            _dob = dp['dob']?.toString();
+            _bloodGroupOnFile = data['blood_group']?.toString();
+            _available =
+                dp['availability_status'] == 'Active' && !_needsScreening;
+            _donorLocked = dp['is_locked'] == true ||
+                dp['availability_status'] == 'Locked';
           }
         });
         _startLiveFeedPolling();
@@ -291,7 +319,11 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
           .timeout(const Duration(seconds: 12));
       if (!mounted) return;
       if (res.statusCode == 201) {
-        setState(() { _hasDonorProfile = true; _available = true; });
+        setState(() {
+          _hasDonorProfile = true;
+          _available = true;
+          _needsScreening = false;
+        });
         await _syncDonorLocation();
         _startLiveFeedPolling();
         if (mounted) {
@@ -300,8 +332,14 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
         }
       } else {
         final err = json.decode(res.body);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(err['detail']?.toString() ?? 'Enrolment failed.')));
+        // An age-ineligible attempt locks a profile server-side; re-check so
+        // the banner is replaced by the permanent "not eligible" state.
+        await _checkDonorProfile();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content:
+                  Text(err['detail']?.toString() ?? 'Enrolment failed.')));
+        }
       }
     } catch (_) {
       if (mounted) {
@@ -316,7 +354,10 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   /// Launches the mandatory donor-eligibility questionnaire. The user can only
   /// join the active matching pool after passing every critical criterion.
   Future<void> _showEnrolmentSheet() async {
-    final payload = await DonorEligibilityForm.show(context, gender: _gender);
+    final payload = await DonorEligibilityForm.show(context,
+        gender: _gender,
+        initialDob: _dob,
+        initialBloodGroup: _bloodGroupOnFile);
     if (payload == null || !mounted) return;
     await _submitEnrolment(payload);
   }
@@ -324,6 +365,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   // ── Alerts ────────────────────────────────────────────────────────────────
 
   Future<void> _loadAlerts() async {
+    unawaited(_checkCooldown());
     if (!mounted) return;
     setState(() { _loading = true; _error = null; });
 
@@ -341,9 +383,16 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
       if (!mounted) return;
       if (res.statusCode == 200) {
         final data = json.decode(res.body) as Map<String, dynamic>;
-        setState(() => _alerts = (data['requests'] as List?)
-                ?.map((e) => Map<String, dynamic>.from(e as Map))
-                .toList() ??
+        final loadedAt = DateTime.now();
+        setState(() => _alerts = (data['requests'] as List?)?.map((e) {
+              final alert = Map<String, dynamic>.from(e as Map);
+              final secs = alert['respond_seconds_left'] as int?;
+              if (secs != null) {
+                alert['respond_deadline'] =
+                    loadedAt.add(Duration(seconds: secs));
+              }
+              return alert;
+            }).toList() ??
             []);
       } else {
         setState(() => _error = 'Failed to load alerts (${res.statusCode})');
@@ -355,7 +404,18 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     }
   }
 
+  /// Runs the questionnaire if it is due. False means the donor cannot proceed.
+  Future<bool> _ensureScreened() async {
+    if (!_hasDonorProfile || !_needsScreening || _donorLocked) return true;
+    await _showEnrolmentSheet();
+    return mounted && !_needsScreening;
+  }
+
   Future<void> _toggleAvailability(bool val) async {
+    if (val && _needsScreening && !_donorLocked) {
+      await _ensureScreened();
+      return;
+    }
     setState(() => _togglingAvailability = true);
     try {
       final res = await http
@@ -368,7 +428,8 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
             body: json.encode({'status': val ? 'Active' : 'Inactive'}),
           )
           .timeout(const Duration(seconds: 10));
-      if (mounted && res.statusCode == 200) {
+      if (!mounted) return;
+      if (res.statusCode == 200) {
         setState(() => _available = val);
         if (val) {
           await _syncDonorLocation();
@@ -376,9 +437,29 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
         } else {
           _liveSync.stopPolling();
         }
+      } else {
+        final err = json.decode(res.body);
+        final detail = err['detail']?.toString() ??
+            'Could not update availability.';
+        await _checkDonorProfile(); // picks up a server-side lock, if any
+        if (mounted) {
+          await showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Not eligible to donate'),
+              content: Text(detail),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          );
+        }
       }
     } catch (_) {
-      if (mounted) setState(() => _available = val);
+      // Network failure — leave availability as it was on the server.
     } finally {
       if (mounted) setState(() => _togglingAvailability = false);
     }
@@ -428,7 +509,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'A whole-blood donation is about 450–470 mL — roughly one '
+                'A normal blood donation is about 450–470 mL — roughly one '
                 'pint. That includes the red blood cells that carry oxygen '
                 'around your body.',
                 style: TextStyle(fontSize: 13.5, color: Colors.grey[800], height: 1.4),
@@ -505,7 +586,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
             ),
             const SizedBox(height: 24),
             Text(
-              'Thank You for Your Life-Saving Donation!',
+              'Donation Temporarily Restricted',
               style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
@@ -537,8 +618,9 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
             ),
             const SizedBox(height: 16),
             Text(
-              'To protect your health, the 56-day recovery period must complete '
-              'before your next whole-blood donation.',
+              'Thank you for your previous donation! You are currently in your '
+                  '56-day recovery period. You can donate blood again in '
+                  '$_daysRemaining day(s).',
               style: TextStyle(fontSize: 12, color: Colors.grey[600]),
               textAlign: TextAlign.center,
             ),
@@ -560,7 +642,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
             ),
             const SizedBox(height: 8),
             Text(
-              'Whole blood replenishment takes about 56 days. Iron stores and '
+              'Your body takes about 56 days to replace donated blood. Iron stores and '
               'haemoglobin need this full cycle to recover.',
               style: TextStyle(fontSize: 11, color: Colors.grey[500]),
               textAlign: TextAlign.center,
@@ -588,7 +670,15 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
           : AppBar(
               title: const Text('Active Emergency Alerts'),
               actions: [
-                if (_hasDonorProfile)
+                if (_hasDonorProfile && _donorLocked)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 12),
+                    child: Tooltip(
+                      message: 'Not eligible to donate',
+                      child: Icon(Icons.lock_outline, color: Colors.white70),
+                    ),
+                  )
+                else if (_hasDonorProfile)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: _togglingAvailability
@@ -614,7 +704,28 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
           if (_profileChecked && !_hasDonorProfile) _buildEnrolBanner(),
 
           // ── Availability status bar (enrolled donors) ───────────────────
-          if (_hasDonorProfile)
+          if (_hasDonorProfile && _donorLocked)
+            Container(
+              color: Colors.red[800],
+              padding:
+                  const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+              child: Row(
+                children: [
+                  const Icon(Icons.block, size: 14, color: Colors.white),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _blockReason ?? 'Not eligible to donate blood.',
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else if (_hasDonorProfile)
             AnimatedContainer(
               duration: const Duration(milliseconds: 300),
               color: _available ? Colors.green[700] : Colors.grey[700],
@@ -870,11 +981,27 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
                     Row(children: [
                       Icon(Icons.radar, size: 11, color: Colors.blue[400]),
                       const SizedBox(width: 3),
-                      Text(
-                        'Search radius: $searchRadius km  •  '
-                        '${alertStatus == 'Pending' ? 'Awaiting response' : alertStatus}',
-                        style: TextStyle(
-                            fontSize: 10, color: Colors.grey[500]),
+                      LiveCountdown(
+                        deadline: alert['respond_deadline'] as DateTime?,
+                        builder: (_, secondsLeft) {
+                          final matchStatus = alert['match_status']?.toString();
+                          var label = alertStatus == 'Pending'
+                              ? 'Awaiting response'
+                              : alertStatus;
+                          if (matchStatus == 'EXPIRED' ||
+                              (matchStatus == 'FOUND' && secondsLeft == 0)) {
+                            label = 'Invitation expired';
+                          } else if (matchStatus == 'FOUND' &&
+                              secondsLeft != null) {
+                            label =
+                                'Respond in ${formatCountdown(secondsLeft)}';
+                          }
+                          return Text(
+                            'Search radius: $searchRadius km  •  $label',
+                            style: TextStyle(
+                                fontSize: 10, color: Colors.grey[500]),
+                          );
+                        },
                       ),
                     ]),
                   ],
@@ -894,6 +1021,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
 
   Future<void> _acceptMatch(int matchId) async {
     if (_responding) return;
+    if (!await _ensureScreened()) return;
     _responding = true;
     final res = await MatchResponseService.accept(widget.token, matchId);
     _responding = false;
@@ -915,6 +1043,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   /// recipient's contact, so we show the same contact sheet as a normal accept.
   Future<void> _volunteerForRequest(int requestId) async {
     if (_responding) return;
+    if (!await _ensureScreened()) return;
     _responding = true;
     final res = await MatchResponseService.volunteer(widget.token, requestId);
     _responding = false;
@@ -968,14 +1097,37 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
         await MatchResponseService.verifyDonation(widget.token, matchId, code);
     if (!mounted) return res.ok ? null : res.message;
     if (res.ok) {
+      await _checkCooldown();
       await _loadAlerts();
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(res.message)));
+        // Scheduled after this returns so it doesn't fight with the code
+        // dialog / contact sheet that are still in the middle of closing.
+        Future.delayed(const Duration(milliseconds: 300), () {
+          if (mounted) {
+            _showDonationSuccess(
+              'Thank you for saving a life! Your donation has been recorded.',
+            );
+          }
+        });
       }
       return null;
     }
     return res.message;
+  }
+
+  /// Donor-side success UI, right after code verification. The recipient's
+  /// copy is shown by DonorAlertHost.
+  Future<void> _showDonationSuccess(String message) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => DonationSuccessDialog(message: message),
+    );
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => HistoryScreen(token: widget.token)),
+    );
   }
 
   Future<void> _showRecipientContactSheet(
@@ -1029,10 +1181,10 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     );
   }
 
-  Widget _matchActions(Map<String, dynamic> alert, BuildContext sheetCtx) {
+  Widget _matchActions(
+      Map<String, dynamic> alert, BuildContext sheetCtx, int? secs) {
     final matchId = alert['match_id'] as int?;
     final matchStatus = alert['match_status']?.toString();
-    final secs = alert['respond_seconds_left'] as int?;
 
     if (matchId != null && matchStatus == 'FOUND' && (secs ?? 1) > 0) {
       return Column(
@@ -1121,7 +1273,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
 
     return Text(
       ended
-          ? 'This invitation has ended.'
+          ? 'This invitation has expired or ended.'
           : 'You will be invited to donate if you are matched with this request.',
       textAlign: TextAlign.center,
       style: TextStyle(color: Colors.grey[600], fontSize: 13),
@@ -1183,7 +1335,12 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
                   _timeAgo(alert['created_at']?.toString())),
               const SizedBox(height: 20),
               if (_hasDonorProfile)
-                _matchActions(alert, sheetCtx)
+                LiveCountdown(
+                  deadline: alert['respond_deadline'] as DateTime?,
+                  onExpired: _loadAlerts,
+                  builder: (_, secondsLeft) =>
+                      _matchActions(alert, sheetCtx, secondsLeft),
+                )
               else
                 ElevatedButton.icon(
                   onPressed: _showEnrolmentSheet,

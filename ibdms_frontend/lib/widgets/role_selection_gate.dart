@@ -70,8 +70,8 @@ class _RoleSelectionGateState extends State<RoleSelectionGate> {
     }
   }
 
-  /// The user's registered sex, so the questionnaire shows the right questions.
-  Future<String?> _fetchGender() async {
+  /// The user's saved details, used to pre-fill the questionnaire.
+  Future<Map<String, dynamic>> _fetchProfile() async {
     try {
       final res = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/api/donor/profile'),
@@ -79,10 +79,10 @@ class _RoleSelectionGateState extends State<RoleSelectionGate> {
       ).timeout(const Duration(seconds: 8));
       if (res.statusCode == 200) {
         final data = json.decode(res.body) as Map<String, dynamic>;
-        return data['gender']?.toString();
+        return data;
       }
     } catch (_) {}
-    return null;
+    return {};
   }
 
   Future<void> _select(String role) async {
@@ -93,9 +93,12 @@ class _RoleSelectionGateState extends State<RoleSelectionGate> {
     // check — stay on the gate and don't switch roles.
     Map<String, dynamic>? donorPayload;
     if (role == 'Donor') {
-      final gender = await _fetchGender();
+      final profile = await _fetchProfile();
       if (!mounted) return;
-      donorPayload = await DonorEligibilityForm.show(context, gender: gender);
+      donorPayload = await DonorEligibilityForm.show(context,
+          gender: profile['gender']?.toString(),
+          initialDob: (profile['donor_profile'] as Map?)?['dob']?.toString(),
+          initialBloodGroup: profile['blood_group']?.toString());
       if (donorPayload == null || !mounted) return;
     }
 

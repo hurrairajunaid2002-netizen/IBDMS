@@ -10,6 +10,7 @@ import 'complete_profile_screen.dart';
 import 'home_hub.dart';
 import 'admin_dashboard_screen.dart';
 import 'widgets/admin_gateway_sheet.dart';
+import 'widgets/auth_ui.dart';
 
 /// Login screen — v3.1 (Web Fixed)
 /// Supports: email/password login, Google Sign-In, Forgot Password.
@@ -299,245 +300,169 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.grey[50],
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-            child: Column(
-              children: [
-                // ── Branding ──────────────────────────────────────────────
-                // Long-press the logo (mobile only) for the hidden manual
-                // server-IP fallback, used if auto-discovery can't find the
-                // backend. Not surfaced in the UI.
-                GestureDetector(
-                  onLongPress: kIsWeb ? null : _showManualIpSheet,
-                  child: Container(
-                    width: 80,
-                    height: 80,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFB71C1C),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Icon(Icons.bloodtype,
-                        color: Colors.white, size: 44),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'IBDMS',
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: const Color(0xFFB71C1C),
-                      ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Intelligent Blood Donation Management System',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Colors.grey[600]),
-                ),
-
-                const SizedBox(height: 24),
-
-                // ── Login card ────────────────────────────────────────────
-                Card(
-                  elevation: 2,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16)),
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Form(
-                      key: _formKey,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text('Login',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleLarge
-                                  ?.copyWith(fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 20),
-
-                          // Email
-                          TextFormField(
-                            controller: _emailCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Email',
-                              prefixIcon: Icon(Icons.email_outlined),
-                            ),
-                            keyboardType: TextInputType.emailAddress,
-                            textInputAction: TextInputAction.next,
-                            validator: (v) {
-                              if (v == null || v.trim().isEmpty) {
-                                return 'Email is required.';
-                              }
-                              if (!_emailRe.hasMatch(v.trim())) {
-                                return 'Enter a valid email address.';
-                              }
-                              return null;
-                            },
-                          ),
-                          const SizedBox(height: 16),
-
-                          // Password
-                          TextFormField(
-                            controller: _passCtrl,
-                            decoration: InputDecoration(
-                              labelText: 'Password',
-                              prefixIcon:
-                                  const Icon(Icons.lock_outline),
-                              suffixIcon: IconButton(
-                                icon: Icon(_obscurePass
-                                    ? Icons.visibility_off
-                                    : Icons.visibility),
-                                onPressed: () => setState(
-                                    () => _obscurePass = !_obscurePass),
-                              ),
-                            ),
-                            obscureText: _obscurePass,
-                            textInputAction: TextInputAction.done,
-                            onFieldSubmitted: (_) => _login(),
-                            validator: (v) =>
-                                (v == null || v.length < 6)
-                                    ? 'Min 6 characters'
-                                    : null,
-                          ),
-
-                          // Forgot password link
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton(
-                              onPressed: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                    builder: (_) =>
-                                        const ForgotPasswordScreen()),
-                              ),
-                              style: TextButton.styleFrom(
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: Size.zero,
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap),
-                              child: Text(
-                                'Forgot password?',
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.blue[700]),
-                              ),
-                            ),
-                          ),
-
-                          // Error message
-                          if (_errorMessage != null) ...[
-                            const SizedBox(height: 8),
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: Colors.red[50],
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: Colors.red[200]!),
-                              ),
-                              child: Text(_errorMessage!,
-                                  style: TextStyle(
-                                      color: Colors.red[800],
-                                      fontSize: 12)),
-                            ),
-                          ],
-
-                          const SizedBox(height: 20),
-                          ElevatedButton(
-                            onPressed: _loading ? null : _login,
-                            child: _loading
-                                ? const SizedBox(
-                                    height: 22,
-                                    width: 22,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white))
-                                : const Text('Login',
-                                    style: TextStyle(fontSize: 16)),
-                          ),
-
-                          const SizedBox(height: 12),
-                          TextButton.icon(
-                            onPressed: () => AdminGatewaySheet.show(context),
-                            icon: Icon(Icons.admin_panel_settings_outlined,
-                                size: 16, color: Colors.grey[600]),
-                            label: Text(
-                              'Administrator access',
-                              style: TextStyle(
-                                  fontSize: 12, color: Colors.grey[600]),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-
-                          // ── Divider ──────────────────────────────────────
-                          Row(children: [
-                            const Expanded(child: Divider()),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 12),
-                              child: Text('or',
-                                  style: TextStyle(
-                                      color: Colors.grey[500],
-                                      fontSize: 12)),
-                            ),
-                            const Expanded(child: Divider()),
-                          ]),
-                          const SizedBox(height: 16),
-
-                          // ── Google Sign-In ────────────────────────────────
-                          OutlinedButton.icon(
-                            onPressed:
-                                _googleLoading ? null : _googleSignIn,
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                  vertical: 12),
-                              side: BorderSide(color: Colors.grey[300]!),
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12)),
-                            ),
-                            icon: _googleLoading
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2))
-                                : const Icon(Icons.g_mobiledata, size: 24, color: Colors.red),
-                            label: Text(
-                              _googleLoading
-                                  ? 'Signing in…'
-                                  : 'Continue with Google',
-                              style: TextStyle(
-                                  color: Colors.grey[800], fontSize: 14),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-
-                const SizedBox(height: 16),
-
-                // ── Bottom actions ────────────────────────────────────────
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const SignupScreen())),
-                      child: const Text('Registration'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+    return AuthPage(
+      // Long-press the logo (mobile only) for the hidden manual server-IP
+      // fallback, used if auto-discovery can't find the backend.
+      onLogoLongPress: kIsWeb ? null : _showManualIpSheet,
+      below: Column(
+        children: [
+          TextButton.icon(
+            onPressed: () => AdminGatewaySheet.show(context),
+            icon: const Icon(Icons.admin_panel_settings_outlined,
+                size: 17, color: authMuted),
+            label: const Text('Administrator access',
+                style: TextStyle(fontSize: 12.5, color: authMuted)),
           ),
+          const Text('© IBDMS · Blood donation management',
+              style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+        ],
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AuthModeSwitch(
+              current: AuthMode.signIn,
+              onSwitch: () =>
+                  Navigator.push(context, authRoute(const SignupScreen())),
+            ),
+            const SizedBox(height: 20),
+            const AuthHeading(
+              title: 'Welcome back',
+              subtitle: 'Sign in to request blood or respond as a donor.',
+            ),
+            const SizedBox(height: 18),
+
+            // Email
+            TextFormField(
+              controller: _emailCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Email',
+                prefixIcon: Icon(Icons.email_outlined),
+              ),
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              validator: (v) {
+                if (v == null || v.trim().isEmpty) {
+                  return 'Email is required.';
+                }
+                if (!_emailRe.hasMatch(v.trim())) {
+                  return 'Enter a valid email address.';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 14),
+
+            // Password
+            TextFormField(
+              controller: _passCtrl,
+              decoration: InputDecoration(
+                labelText: 'Password',
+                prefixIcon: const Icon(Icons.lock_outline),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                      _obscurePass ? Icons.visibility_off : Icons.visibility),
+                  onPressed: () =>
+                      setState(() => _obscurePass = !_obscurePass),
+                ),
+              ),
+              obscureText: _obscurePass,
+              textInputAction: TextInputAction.done,
+              onFieldSubmitted: (_) => _login(),
+              validator: (v) =>
+                  (v == null || v.length < 6) ? 'Min 6 characters' : null,
+            ),
+
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const ForgotPasswordScreen()),
+                ),
+                child: const Text('Forgot password?',
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: authRed)),
+              ),
+            ),
+
+            // Error message
+            if (_errorMessage != null) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.red[50],
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.red[200]!),
+                ),
+                child: Row(children: [
+                  Icon(Icons.error_outline, size: 17, color: Colors.red[800]),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(_errorMessage!,
+                        style:
+                            TextStyle(color: Colors.red[800], fontSize: 12.5)),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 12),
+            ],
+
+            const SizedBox(height: 4),
+            ElevatedButton(
+              onPressed: _loading ? null : _login,
+              child: _loading
+                  ? const SizedBox(
+                      height: 22,
+                      width: 22,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white))
+                  : const Text('Sign In',
+                      style: TextStyle(
+                          fontSize: 15.5, fontWeight: FontWeight.w700)),
+            ),
+            const SizedBox(height: 18),
+            const AuthDivider('or continue with'),
+            const SizedBox(height: 18),
+
+            // Google Sign-In
+            OutlinedButton(
+              onPressed: _googleLoading ? null : _googleSignIn,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(50),
+                side: const BorderSide(color: authLine),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  _googleLoading
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const GoogleMark(),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      _googleLoading ? 'Signing in…' : 'Continue with Google',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: authInk,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

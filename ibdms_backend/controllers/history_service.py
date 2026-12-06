@@ -2,6 +2,7 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
+from controllers.matching_engine import withdraw_donor_matches
 from models.donor import DonorProfile
 from models.history import DonorDonationHistory, RecipientReceiptHistory
 from models.match import DonorMatchResponse
@@ -43,3 +44,9 @@ def record_completed_donation(
                 units=1,
             )
         )
+
+    # The donor now starts the rest period, so nothing else they were invited to,
+    # or had pledged, can go ahead. Flush first so this match reads as COMPLETED.
+    db.flush()
+    withdraw_donor_matches(db, match.donor_user_id, include_accepted=True)
+

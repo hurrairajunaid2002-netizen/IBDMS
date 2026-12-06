@@ -30,8 +30,14 @@ def _optional_user_id(
         return None
 
 
+class ChatHistoryTurn(BaseModel):
+    role: str = Field(..., max_length=20)
+    content: str = Field(..., max_length=2000)
+
+
 class ChatMessageSchema(BaseModel):
     message: str = Field(..., max_length=1000)
+    history: list[ChatHistoryTurn] = Field(default_factory=list, max_length=12)
 
 
 @router.get("/query")
@@ -60,7 +66,8 @@ def chat_post(
     Project assistant. Scope guard + phrase retrieval over the IBDMS knowledge
     base, plus account-aware answers when a valid Bearer token is supplied.
     """
-    result = answer(payload.message, db, user_id)
+    history = [turn.model_dump() for turn in payload.history]
+    result = answer(payload.message, db, user_id, history)
     return {
         "reply": result["response"],
         "in_scope": result["in_scope"],

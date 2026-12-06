@@ -1,0 +1,155 @@
+[
+  {
+    "id": "anemia_general",
+    "title": "Anaemia (general)",
+    "tags": ["anemia", "anaemia", "low haemoglobin"],
+    "content": "Anaemia is a condition in which the body lacks enough healthy red blood cells or haemoglobin to carry adequate oxygen to tissues. Common symptoms include fatigue, weakness, pale skin, shortness of breath, dizziness and cold hands/feet. Causes include iron deficiency, vitamin B12 or folate deficiency, chronic disease, bone marrow problems, and inherited conditions such as thalassaemia or sickle cell disease. Diagnosis is based on a complete blood count and further tests (iron studies, B12/folate levels) depending on suspected cause. Treatment depends entirely on the underlying cause — for example iron supplementation for iron-deficiency anaemia, vitamin replacement for B12/folate deficiency, or treating the underlying chronic disease — so a diagnosed cause is needed before treatment, not just the symptom of tiredness.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/anemia",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "iron_deficiency_anemia",
+    "title": "Iron-deficiency anaemia",
+    "tags": ["iron deficiency", "anemia"],
+    "content": "Iron-deficiency anaemia is the most common type of anaemia worldwide, occurring when the body lacks enough iron to produce haemoglobin. Causes include inadequate dietary iron, chronic blood loss (such as heavy menstrual periods or gastrointestinal bleeding), pregnancy, and poor absorption (e.g. after certain gut surgeries or in coeliac disease). Symptoms are similar to general anaemia; diagnosis typically involves haemoglobin, ferritin and iron studies. Treatment usually involves dietary iron, iron supplements, and investigating/treating the source of blood loss if present — unexplained iron-deficiency anaemia, especially in adults, warrants medical evaluation to rule out underlying bleeding sources.",
+    "source": "MedlinePlus",
+    "url": "https://medlineplus.gov/ironorironoverload.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "b12_folate_anemia",
+    "title": "Vitamin B12 and folate deficiency anaemia",
+    "tags": ["b12 deficiency", "folate deficiency", "megaloblastic anemia"],
+    "content": "Vitamin B12 or folate deficiency can cause megaloblastic anaemia, where red blood cells are abnormally large and immature. Causes of B12 deficiency include poor dietary intake (especially strict vegan diets without supplementation), pernicious anaemia (an autoimmune condition affecting B12 absorption), and certain gut conditions or surgeries. Folate deficiency can result from poor diet, alcohol use, pregnancy, or certain medications. B12 deficiency can also cause neurological symptoms (numbness, tingling, balance problems) if untreated, so timely diagnosis matters. Treatment involves B12 injections/supplements or folate supplementation depending on the specific deficiency identified by blood testing.",
+    "source": "NHLBI / MedlinePlus",
+    "url": "https://medlineplus.gov/vitaminb12.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "aplastic_anemia",
+    "title": "Aplastic anaemia",
+    "tags": ["aplastic anemia", "bone marrow failure"],
+    "content": "Aplastic anaemia is a rare, serious condition in which the bone marrow fails to produce enough new blood cells of all types (red cells, white cells and platelets). It can be caused by autoimmune attack on the marrow, certain toxins, medications, viral infections, or occur without a clear cause. Symptoms include fatigue, frequent infections and easy bruising/bleeding, reflecting the shortage of all three cell lines. Treatment can include blood/platelet transfusions for symptom support, immunosuppressive therapy, or bone marrow (stem cell) transplant depending on severity and the patient's age and donor availability.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/aplastic-anemia",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "sickle_cell_disease",
+    "title": "Sickle cell disease",
+    "tags": ["sickle cell", "scd", "hemoglobin s"],
+    "content": "Sickle cell disease is an inherited blood disorder in which abnormal haemoglobin (haemoglobin S) causes red blood cells to become rigid and crescent ('sickle') shaped. These misshapen cells can block small blood vessels, causing severe pain episodes ('crises'), organ damage, increased infection risk, and chronic anaemia because sickled cells break down faster than normal. It is inherited when a person receives the sickle gene from both parents; having one copy (sickle cell trait) usually causes no symptoms but can be passed on. Management includes pain control, hydration, infection prevention (vaccinations, sometimes prophylactic antibiotics), hydroxyurea or other disease-modifying medications, and blood transfusions in some situations; a stem cell transplant can be curative in select cases. People with sickle cell disease may need carefully matched blood due to red cell antigen differences and the risk of alloimmunisation from repeated transfusions.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/sickle-cell-disease",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "thalassemia",
+    "title": "Thalassaemia",
+    "tags": ["thalassemia", "thalassaemia", "inherited anemia"],
+    "content": "Thalassaemia is a group of inherited blood disorders in which the body produces less (or abnormal) haemoglobin, leading to varying degrees of anaemia. Alpha and beta thalassaemia are named for which part of the haemoglobin molecule is affected, and severity ranges from a symptomless 'trait' to severe forms (such as beta-thalassaemia major) requiring regular, lifelong blood transfusions, usually every 2-4 weeks. Repeated transfusions can lead to iron overload, so patients typically also require iron-chelation therapy to remove excess iron. Thalassaemia is especially common in people with ancestry from the Mediterranean, Middle East, South Asia and Southeast Asia. It is a major driver of chronic blood demand in many countries, including Pakistan.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/thalassemia",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "leukemia",
+    "title": "Leukaemia",
+    "tags": ["leukemia", "leukaemia", "blood cancer"],
+    "content": "Leukaemia is a cancer of blood-forming tissue (bone marrow) that causes production of large numbers of abnormal white blood cells, crowding out healthy red cells, white cells and platelets. It is classified by how quickly it develops (acute vs chronic) and cell type (lymphocytic vs myeloid) — e.g. acute lymphoblastic leukaemia (ALL), acute myeloid leukaemia (AML), chronic lymphocytic leukaemia (CLL), chronic myeloid leukaemia (CML). Symptoms can include fatigue, frequent infections, easy bruising/bleeding, fever and weight loss. Treatment depends on type and may include chemotherapy, targeted therapy, radiation, or stem cell transplant. Leukaemia patients frequently need red cell and platelet transfusion support during treatment because their marrow cannot make enough healthy cells.",
+    "source": "National Cancer Institute (NCI)",
+    "url": "https://www.cancer.gov/types/leukemia",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "lymphoma",
+    "title": "Lymphoma",
+    "tags": ["lymphoma", "blood cancer", "lymphatic system"],
+    "content": "Lymphoma is a cancer that begins in the lymphatic system, part of the immune system, and is broadly divided into Hodgkin lymphoma and non-Hodgkin lymphoma. Common symptoms include painless swollen lymph nodes, fatigue, unexplained weight loss, fever and night sweats. Treatment often includes chemotherapy, immunotherapy, radiation therapy, or stem cell transplant, and patients may need transfusion support (red cells or platelets) when treatment suppresses bone marrow function.",
+    "source": "National Cancer Institute (NCI)",
+    "url": "https://www.cancer.gov/types/lymphoma",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "hemophilia",
+    "title": "Haemophilia",
+    "tags": ["hemophilia", "haemophilia", "bleeding disorder", "clotting factor"],
+    "content": "Haemophilia is an inherited bleeding disorder in which the blood lacks sufficient clotting factor (commonly factor VIII in haemophilia A, or factor IX in haemophilia B), leading to prolonged bleeding after injury and sometimes spontaneous bleeding into joints and muscles. It mainly affects males due to its X-linked inheritance pattern, while female carriers can also have mild symptoms. Treatment involves replacing the missing clotting factor through infusions (either on a scheduled preventive basis or when bleeding occurs), and plasma-derived or recombinant factor concentrates are produced in part from donated plasma.",
+    "source": "NHLBI / CDC",
+    "url": "https://www.cdc.gov/ncbddd/hemophilia/index.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "thrombocytopenia",
+    "title": "Thrombocytopenia (low platelet count)",
+    "tags": ["thrombocytopenia", "low platelets"],
+    "content": "Thrombocytopenia means a lower-than-normal platelet count, which can cause easy bruising, petechiae (small red/purple spots), nosebleeds, bleeding gums, and in severe cases dangerous internal bleeding. Causes include bone marrow disorders, certain medications, autoimmune destruction of platelets (immune thrombocytopenia, ITP), viral infections, and increased spleen activity. Treatment depends on severity and cause: mild cases may just be monitored, while more severe or symptomatic cases may need medication (e.g. steroids for ITP) or platelet transfusion, particularly before surgery or if active bleeding occurs.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/thrombocytopenia",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "polycythemia",
+    "title": "Polycythaemia (too many red blood cells)",
+    "tags": ["polycythemia", "polycythaemia vera", "high red cell count"],
+    "content": "Polycythaemia means an abnormally high red blood cell count/haematocrit, which thickens the blood and increases clot risk. Polycythaemia vera is a rare bone marrow disorder causing overproduction of blood cells, often linked to a JAK2 gene mutation. Secondary polycythaemia can result from chronic low oxygen states (e.g. severe lung disease, living at high altitude, some heart conditions) that stimulate extra red cell production. Symptoms can include headache, dizziness, itching (especially after a warm shower), and increased risk of blood clots, stroke or heart attack. Treatment may include therapeutic phlebotomy (removing blood under medical supervision), medications, and treating the underlying cause.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/polycythemia-vera",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "hemochromatosis",
+    "title": "Haemochromatosis (iron overload)",
+    "tags": ["hemochromatosis", "iron overload"],
+    "content": "Haemochromatosis is a condition of excess iron accumulation in the body, either hereditary (a genetic condition causing excess iron absorption) or secondary (e.g. from repeated blood transfusions, as seen in thalassaemia patients). Excess iron can deposit in the liver, heart, pancreas and joints, potentially causing liver disease, diabetes, heart problems and joint pain if untreated. Hereditary haemochromatosis is often treated with regular therapeutic phlebotomy (removing blood to reduce iron), while transfusion-related iron overload is typically managed with iron-chelation medication.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/hemochromatosis",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "von_willebrand_disease",
+    "title": "Von Willebrand disease",
+    "tags": ["von willebrand", "bleeding disorder"],
+    "content": "Von Willebrand disease is the most common inherited bleeding disorder, caused by a deficiency or dysfunction of von Willebrand factor, a protein needed for normal platelet function and clotting. It affects both sexes and symptoms range from mild (easy bruising, prolonged bleeding from minor cuts, heavy menstrual periods) to more significant bleeding after surgery or injury. Treatment depends on severity and type, and may include desmopressin (to boost von Willebrand factor release), factor concentrates, or antifibrinolytic medications, especially around procedures or significant bleeding episodes.",
+    "source": "NHLBI",
+    "url": "https://www.nhlbi.nih.gov/health/von-willebrand-disease",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "g6pd_deficiency",
+    "title": "G6PD deficiency",
+    "tags": ["g6pd", "hemolytic anemia", "favism"],
+    "content": "G6PD (glucose-6-phosphate dehydrogenase) deficiency is a common inherited enzyme deficiency that can make red blood cells vulnerable to breaking down (haemolysis) when exposed to certain triggers, including some medications, infections, and fava beans ('favism'). Symptoms during a haemolytic episode can include fatigue, pale or yellowish skin (jaundice), dark urine, and in severe cases significant anaemia. Management focuses on avoiding known triggers (certain antimalarial and other medications are flagged for G6PD-deficient patients) and treating haemolytic episodes if they occur, including transfusion in severe cases.",
+    "source": "MedlinePlus",
+    "url": "https://medlineplus.gov/genetics/condition/glucose-6-phosphate-dehydrogenase-deficiency/",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "dvt_clotting_disorders",
+    "title": "Blood clotting disorders and deep vein thrombosis",
+    "tags": ["dvt", "deep vein thrombosis", "thrombophilia", "clotting disorder"],
+    "content": "Clotting disorders (thrombophilias) make blood more prone to forming clots than normal, due to inherited factors (e.g. Factor V Leiden) or acquired conditions (e.g. prolonged immobility, certain cancers, pregnancy, some medications). Deep vein thrombosis (DVT) is a clot forming in a deep vein, usually in the leg, causing swelling, pain, warmth and redness in the affected limb; a serious complication is the clot travelling to the lungs (pulmonary embolism), which can cause sudden breathlessness, chest pain and can be life-threatening. DVT/PE require prompt medical evaluation and are typically treated with blood-thinning medication (anticoagulants) under medical supervision.",
+    "source": "CDC",
+    "url": "https://www.cdc.gov/ncbddd/dvt/index.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "sepsis_blood",
+    "title": "Sepsis and its effects on blood",
+    "tags": ["sepsis", "infection", "septic shock"],
+    "content": "Sepsis is the body's extreme, dysregulated response to infection, which can affect blood in several ways: it can trigger abnormal clotting throughout the small blood vessels (disseminated intravascular coagulation, DIC), which paradoxically can cause both clotting and bleeding problems; it can lower platelet counts; and severe sepsis/septic shock can impair oxygen delivery to tissues. Warning signs include fever or very low body temperature, rapid heart rate, rapid breathing, confusion, and signs of poor circulation. Sepsis is a medical emergency requiring urgent hospital treatment; it should never be managed at home.",
+    "source": "CDC",
+    "url": "https://www.cdc.gov/sepsis/index.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "multiple_myeloma",
+    "title": "Multiple myeloma and other blood cancers",
+    "tags": ["multiple myeloma", "blood cancer"],
+    "content": "Multiple myeloma is a cancer of plasma cells (a type of white blood cell) in the bone marrow, which can crowd out healthy blood cell production, weaken bones, and impair kidney function. Along with leukaemia and lymphoma, it is one of the major categories of blood cancer. Symptoms can include bone pain, fatigue from anaemia, frequent infections, and kidney problems. Treatment has advanced significantly and may include chemotherapy, targeted and immune-based therapies, and stem cell transplant; supportive transfusions are often needed during treatment.",
+    "source": "National Cancer Institute (NCI)",
+    "url": "https://www.cancer.gov/types/myeloma",
+    "last_verified": "2026-12-04"
+  }
+]

@@ -1,0 +1,83 @@
+[
+  {
+    "id": "donation_types",
+    "title": "Types of blood donation",
+    "tags": ["whole blood", "apheresis", "platelet donation", "plasma donation", "double red cell"],
+    "content": "There are several ways to donate: Whole blood donation collects about 450-500 mL of blood that is later separated into red cells, plasma and platelets; it takes about 8-12 minutes and can be done roughly every 56 days. Apheresis donations use a machine that draws blood, separates one component, and returns the rest to the donor: platelet donation (1.5-2.5 hours, every 7 days up to a yearly limit) is vital for cancer and transplant patients; plasma donation (about 45 minutes, every 28 days) supports burn, trauma and immune-deficiency treatment; double red cell donation collects two units of red cells in one visit using apheresis and requires a longer interval (around 112 days) and specific weight/height eligibility.",
+    "source": "American Red Cross",
+    "url": "https://www.redcrossblood.org/donate-blood/how-to-donate/types-of-blood-donations.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "donation_process",
+    "title": "The whole blood donation process, step by step",
+    "tags": ["procedure", "steps", "how donation works"],
+    "content": "A typical whole blood donation visit: 1) Registration and ID check, plus a confidential health history questionnaire. 2) A brief health screening — pulse, blood pressure, temperature and a finger-prick haemoglobin check. 3) The donation itself: a sterile, single-use needle is inserted into an arm vein and about 450-500 mL of blood is collected over roughly 8-12 minutes. 4) Rest and refreshments for about 10-15 minutes to help the body readjust. The whole visit usually takes 45-60 minutes, most of which is the registration and screening rather than the draw itself.",
+    "source": "NHS Blood and Transplant / American Red Cross",
+    "url": "https://www.redcrossblood.org/donate-blood/how-to-donate/the-donation-process.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "donor_eligibility_core",
+    "title": "Core donor eligibility criteria",
+    "tags": ["eligibility", "age", "weight", "haemoglobin", "requirements"],
+    "content": "General eligibility for whole blood donation commonly requires: being in good general health and feeling well on the day of donation; meeting a minimum age (commonly 16-18 depending on country/region, sometimes with parental consent for minors) and often an upper age limit or extra screening for older donors; a minimum weight (commonly around 50 kg / 110 lb, though exact figures vary by country and donation type); adequate haemoglobin on the day (commonly at least approximately 12.5 g/dL for women and 13.0 g/dL for men, verified by finger-prick test); and no recent whole-blood donation within the required interval (commonly around 56 days). Exact numeric thresholds differ between countries and blood services, so the figures here are general guidance, not a substitute for the screening performed by the local blood bank.",
+    "source": "WHO / American Red Cross",
+    "url": "https://www.who.int/news-room/fact-sheets/detail/blood-safety-and-availability",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "temporary_vs_permanent_deferral",
+    "title": "Temporary versus permanent donor deferral",
+    "tags": ["deferral", "temporary", "permanent"],
+    "content": "A deferral means a person is asked not to donate for a period of time (temporary deferral) or indefinitely (permanent deferral), to protect either the donor's own health or the safety of the blood supply. Common temporary deferrals include recent illness, low haemoglobin, pregnancy, recent tattoo/piercing, recent travel to a malaria-risk area, recent medication, or recent minor surgery. Common permanent deferrals in many blood services include confirmed HIV infection, confirmed hepatitis B or C infection, and certain other transmissible disease histories. Exact deferral periods and criteria vary by country and by blood service policy, and only the collection centre's screening staff/physician can make the final eligibility decision for an individual.",
+    "source": "WHO / AABB",
+    "url": "https://www.who.int/news-room/fact-sheets/detail/blood-safety-and-availability",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "pre_donation_prep",
+    "title": "Preparing for a donation",
+    "tags": ["before donation", "preparation", "hydration", "first time"],
+    "content": "Donors are generally advised to: eat a balanced meal a few hours before donating (avoiding very fatty meals right before, which can affect some tests); drink extra water/fluids (around 500 mL) before and after donating; get adequate sleep the night before; wear clothing with sleeves that can be rolled up; and bring valid identification. First-time donors are often nervous — this is normal, and staff can talk a donor through each step and stop if the donor wants to. Disclosing all current medications, recent illnesses, recent travel and relevant health history to the screening staff helps them make an accurate, safe eligibility decision.",
+    "source": "American Red Cross",
+    "url": "https://www.redcrossblood.org/donate-blood/how-to-donate/prepare-for-your-donation.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "post_donation_care",
+    "title": "Post-donation care and common side effects",
+    "tags": ["after donation", "side effects", "recovery", "dizziness"],
+    "content": "After donating, it's normal to feel slightly tired, and some donors experience brief light-headedness or a small bruise at the needle site, which usually settles within days. Standard advice includes keeping the bandage on for several hours, drinking extra fluids over the next 24-48 hours, avoiding strenuous exercise and heavy lifting with that arm for a day, and avoiding alcohol shortly after donating. Eating iron-rich foods afterwards can help replenish iron stores. Donors should seek prompt medical attention for fainting, prolonged or worsening dizziness, numbness/tingling in the arm, or bleeding at the site that does not stop with direct pressure.",
+    "source": "American Red Cross",
+    "url": "https://www.redcrossblood.org/donate-blood/how-to-donate/after-your-donation.html",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "donation_myths",
+    "title": "Blood donation myths and facts",
+    "tags": ["myths", "misconceptions", "safety"],
+    "content": "Common myths: 'Donating blood is unsafe' — in reality, sterile, single-use equipment is used for every donor, so there is no risk of catching an infection from donating. 'Donating weakens you permanently' — the body typically replenishes the donated plasma volume within about 24-48 hours and red cells within a few weeks, and brief tiredness afterwards is temporary. 'Donating blood cures diseases or removes toxins' — there is no good evidence that donation treats illness or detoxifies the body (an exception is therapeutic phlebotomy, a specific medical treatment prescribed for certain diagnosed conditions, which is different from voluntary donation). 'Everyone can donate' — eligibility depends on health, medication, travel history and local criteria, so not everyone qualifies at every point in time.",
+    "source": "WHO / American Red Cross",
+    "url": "https://www.who.int/news-room/fact-sheets/detail/blood-safety-and-availability",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "donation_benefits",
+    "title": "Benefits and impact of donating blood",
+    "tags": ["benefits", "why donate", "save lives"],
+    "content": "A single whole blood donation can be separated into red cells, plasma and platelets, potentially helping more than one patient. Donated blood supports surgeries, childbirth complications, trauma/accident care, cancer treatment and chronic conditions such as thalassaemia and sickle cell disease that require regular transfusions. For donors, each visit typically includes a free mini health check (blood pressure, pulse, haemoglobin and basic infectious disease screening, with results normally only shared confidentially with the donor or withheld from use if abnormal). Blood cannot currently be manufactured artificially at scale, so maintaining supply depends on voluntary donors.",
+    "source": "WHO",
+    "url": "https://www.who.int/news-room/fact-sheets/detail/blood-safety-and-availability",
+    "last_verified": "2026-12-04"
+  },
+  {
+    "id": "deferral_medication_lifestyle",
+    "title": "Medication, alcohol, smoking, tattoos and travel deferrals",
+    "tags": ["medication deferral", "alcohol", "smoking", "tattoo", "travel", "malaria"],
+    "content": "Many medications do not prevent donation, but some do: blood thinners (e.g. warfarin) commonly require deferral or disqualification due to bleeding risk, antibiotics for an active infection usually require waiting until the course and recovery are complete, and certain acne medications (e.g. isotretinoin) typically require a deferral period after stopping. Alcohol shortly before donating is generally discouraged as it can affect hydration and blood pressure. Tattoos or piercings done at a facility without assured sterile single-use equipment commonly trigger a deferral (often several months to a year) due to bloodborne infection risk; this may be shorter where the facility is licensed/regulated. Travel to malaria-endemic regions commonly triggers a temporary deferral of several months. These periods vary by country/blood service, so the local blood bank's own list and screening questionnaire are the authority for a specific donor.",
+    "source": "AABB / WHO",
+    "url": "https://www.aabb.org/",
+    "last_verified": "2026-12-04"
+  }
+]

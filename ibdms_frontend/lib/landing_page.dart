@@ -417,10 +417,10 @@ class _StatsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const stats = [
-      ('10k+', 'Live Donors'),
-      ('50k+', 'Volunteers'),
-      ('< 5 Min', 'Match Time'),
-      ('96.4%', 'Success Rate'),
+      ('18–49', 'Donor Age'),
+      ('5–50 km', 'Search Radius'),
+      ('60 Sec', 'Response Window'),
+      ('56 Days', 'Recovery Period'),
     ];
 
     return Container(
@@ -1308,13 +1308,6 @@ class _Footer extends StatelessWidget {
                         'FAQ',
                         'Contact',
                         'Status',
-                      ])),
-                      const SizedBox(width: 24),
-                      Expanded(
-                          child: _FooterLinks('Legal', [
-                        'Privacy Policy',
-                        'Terms of Use',
-                        'Cookie Policy',
                       ])),
                     ],
                   );

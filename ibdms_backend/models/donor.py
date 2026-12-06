@@ -16,6 +16,10 @@ class DonorProfile(Base):
     availability_status = Column(Enum('Active', 'Inactive', 'Locked'), default='Active', index=True)
     is_locked = Column(Boolean, default=False)
     lock_expiry_date = Column(Date, nullable=True)
+    # Date the donor last passed the medical questionnaire.
+    screened_on = Column(Date, nullable=True)
+    # True once an administrator has checked the date of birth against ID.
+    dob_verified = Column(Boolean, nullable=False, default=False)
 
 
 # Blood group is a property of the person, stored once on users.blood_group.

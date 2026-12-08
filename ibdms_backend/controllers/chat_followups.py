@@ -18,7 +18,8 @@ _KINDS = {
     "yes": {
         "yes", "yeah", "yep", "yup", "sure", "yes please", "ok yes", "okay yes",
         "please", "go ahead", "continue", "go on", "of course", "haan", "ji",
-        "han", "ji haan", "haan ji", "zaroor", "bilkul",
+        "han", "ji haan", "haan ji", "zaroor", "bilkul", "tell me", "yes tell me",
+        "show me", "yes show me", "yes help", "yes help me", "ok tell me", "batao", "bataen",
     },
     "no": {
         "no", "nope", "nah", "no thanks", "no thank you", "not now", "nothing",
@@ -34,6 +35,7 @@ _KINDS = {
         "ok thanks", "okay thanks", "ok thank you", "okay thank you", "shukriya",
         "bohat shukriya", "theek hai shukriya", "jazakallah",
     },
+    "what": {"what", "wat", "huh", "pardon", "sorry", "kya", "matlab", "what is that"},
     "more": {
         "why", "why so", "why is that", "how", "how so", "how come", "more",
         "explain", "explain more", "explain it", "explain that", "explain this",
@@ -57,9 +59,47 @@ def _clean(message: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9+\- ]", " ", message.lower()).split())
 
 
+_SHORT_FORMS = {"u": "you", "r": "are", "ur": "your", "pls": "please", "plz": "please"}
+# Words people stretch when typing: "yess", "okk", "nooo".
+_STRETCHABLE = frozenset(
+    "yes no ok okay yeah sure thanks bye please nope why what how hi hey hello".split()
+)
+
+
+def normalise(message: str) -> str:
+    """Spell out short forms and stretched words; other words are left as typed."""
+    def fix(match: re.Match) -> str:
+        word = match.group(0)
+        low = word.lower()
+        if low in _SHORT_FORMS:
+            return _SHORT_FORMS[low]
+        for shorter in (re.sub(r"(.)\1+$", r"\1", low), re.sub(r"(.)\1{2,}", r"\1", low)):
+            if shorter != low and shorter in _STRETCHABLE:
+                return shorter
+        return word
+
+    # Not next to + or - so that blood groups are never touched.
+    return re.sub(r"(?<![\w+\-'])[A-Za-z]+(?![\w+\-'])", fix, message)
+
+
+_ABOUT_ME = {
+    "how_are_you": re.compile(r"^(hi |hello |hey )?how are you( doing)?( today)?$"),
+    "who": re.compile(
+        r"^(what are you( doing| up to)?|what you doing|who are you|what is your name|"
+        r"are you (a |an )?(bot|robot|human|real|ai))( now| today)?$"
+    ),
+}
+
+
+def about_assistant(message: str) -> Optional[str]:
+    """'how_are_you' or 'who' for a question about the assistant itself."""
+    text = _clean(normalise(message))
+    return next((kind for kind, p in _ABOUT_ME.items() if p.search(text)), None)
+
+
 def classify(message: str) -> Optional[str]:
     """'ack', 'yes', 'no', 'more', or None for an ordinary message."""
-    text = _clean(message)
+    text = _clean(normalise(message))
     for kind, phrases in _KINDS.items():
         if text in phrases:
             return kind

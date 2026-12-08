@@ -121,7 +121,7 @@ _PROJECT_KB: list[dict] = [
                     "role", "roles", "request and donate", "can i donate and request", "dual role"],
         "answer": (
             "**Donor vs Recipient**\n\n"
-            "• **Recipient** — you need blood. You post a request on the **Emergency** tab.\n"
+            "• **Recipient** — you need blood. You post a request on the **Request Blood** tab.\n"
             "• **Donor** — you volunteer to give blood. You receive invitations on the **Alerts** tab.\n\n"
             "Every user can do both. Use the **Request / Donate** switch at the top of the app "
             "to change mode. You are never matched with your own request."
@@ -136,7 +136,7 @@ _PROJECT_KB: list[dict] = [
                     "emergency tab", "emergency screen"],
         "answer": (
             "**Requesting blood**\n\n"
-            "1. Open the **Emergency** tab.\n"
+            "1. Open the **Request Blood** tab.\n"
             "2. Allow location access (your GPS position is the centre of the search).\n"
             "3. Choose the **blood group needed**, the **units** and the **urgency**, "
             "then start the search.\n"
@@ -175,7 +175,7 @@ _PROJECT_KB: list[dict] = [
             "The search begins at **5 km**. If not enough donors accept, it automatically "
             "widens by **5 km every 2 minutes** (5 → 10 → 15 … up to **50 km**). "
             "If nobody has accepted at 50 km the request ends as *Unfulfilled*.\n\n"
-            "The countdown on the Emergency screen shows when the next expansion happens."
+            "The countdown on the Request Blood screen shows when the next expansion happens."
         ),
         "suggestions": ["No donors were found", "How does donor matching work?"],
     },
@@ -298,7 +298,7 @@ _PROJECT_KB: list[dict] = [
                     "stop search", "stop the search", "withdraw request", "delete request", "wrong request"],
         "answer": (
             "**Cancelling a request**\n\n"
-            "On the **Emergency** screen tap **Cancel** while the search is running. "
+            "On the **Request Blood** screen tap **Cancel** while the search is running. "
             "The request is closed, open invitations stop, and you can start a new one at any time."
         ),
         "suggestions": ["How do I request blood?", "What do the request statuses mean?"],
@@ -492,8 +492,19 @@ def _tokens(text: str) -> list[str]:
     return re.sub(r"[^a-z0-9 ]", " ", text.lower()).split()
 
 
+# "find me a donor", "I need A+ blood urgently": the person wants to make a request.
+_WANTS_BLOOD = re.compile(
+    r"^ (please |pls )?((can|could|will) you |help me )?"
+    r"((find|get|search|arrange)( for)?( me)?|i (need|want|require|am looking for))"
+    r"( a| an| some)?( (a|b|ab|o)( ?[+-]| positive| negative)?)?( blood)? (donors?|blood)"
+    r"( (please|urgently|now|asap|for .*|near .*))? $"
+)
+
+
 def _score_project(query_norm: str) -> tuple[Optional[dict], float]:
     """Phrase scoring: longer matched phrases are worth more."""
+    if _WANTS_BLOOD.search(query_norm):
+        return next(t for t in _PROJECT_KB if t["id"] == "request_blood"), 3.0
     best: Optional[dict] = None
     best_score = 0.0
     for topic in _PROJECT_KB:
@@ -585,7 +596,7 @@ def _personal_answer(intent: str, db: Session, user_id: int) -> dict:
         )
         if not req:
             return _result(
-                f"{first}, you have not made a blood request yet. Open the **Emergency** tab to start one.",
+                f"{first}, you have not made a blood request yet. Open the **Request Blood** tab to start one.",
                 True, 1.0, ["How do I request blood?"], "personal")
         rows = db.query(DonorMatchResponse.status).filter(
             DonorMatchResponse.request_id == req.request_id).all()
@@ -605,7 +616,7 @@ def _personal_answer(intent: str, db: Session, user_id: int) -> dict:
         if waiting:
             lines.append(f"• Donors invited and still deciding: {waiting}")
         if req.status == "Fulfilled":
-            lines.append("\nGreat news — enough donors accepted. Their contact details are on the Emergency screen.")
+            lines.append("\nGreat news — enough donors accepted. Their contact details are on the Request Blood screen.")
         elif req.status == "Unfulfilled":
             lines.append("\nNobody accepted within 50 km. You can start a new request.")
         return _result("\n".join(lines), True, 1.0,
@@ -783,10 +794,11 @@ def _go_deeper(message: str, topic: str, kind: str,
                         f"### {chunk['title']}\n{chunk['content']}\n\n_Source: {chunk['source']}._",
                         True, result["confidence"], _RAG_FOLLOWUPS, "rag_fallback", topic, kind)
     # App help and account answers are fixed facts: never improvise beyond them.
+    entry = _score_project(_normalize(topic))[0] if kind == "project" else None
     return _small_talk(
-        "That covers what I have on that point. Which part would you like help with? "
-        "You can ask about it in your own words, or choose a topic below.",
-        DEFAULT_SUGGESTIONS)
+        "Those are the main points. Tell me which step you're stuck on, or choose "
+        "one of the related questions below.",
+        entry["suggestions"] if entry else DEFAULT_SUGGESTIONS)
 
 
 def _follow_offer(message: str, topic: str, offer: str,
@@ -817,6 +829,17 @@ def _short_reply(reply: str, message: str, history: Optional[list[dict]],
     if closed and reply in ("ack", "thanks", "no", "bye"):
         return _say(context, ["Take care! 👋", "You're welcome. Goodbye for now."],
                     "Apna khayal rakhiye! 👋", [], "farewell")
+    # "No" turns down what was said; only a second one ends the chat.
+    if reply == "no" and not context.get("declined"):
+        return _say(
+            context,
+            [f"No problem{comma_name}. Ask me whenever you have another question.",
+             "Alright, we can leave that there. I'm here if you need anything else."],
+            f"Koi baat nahi{comma_name}. Koi aur sawal ho to pooch lijiye.",
+            [] if topic is None else DEFAULT_SUGGESTIONS, "declined")
+    if reply == "ack" and context.get("declined"):
+        return _say(context, ["👍 I'm here when you need me.", "Sure thing."],
+                    "👍 Jab zaroorat ho, pooch lijiye.", [], "declined")
     if reply in ("no", "bye") or (reply == "thanks" and topic):
         return _say(
             context,
@@ -849,6 +872,8 @@ def _short_reply(reply: str, message: str, history: Optional[list[dict]],
 
     if closed and reply == "yes":
         return greeting
+    if reply == "what":
+        return _unclear(context)
     if reply == "ack":
         return _say(
             context,
@@ -862,6 +887,82 @@ def _short_reply(reply: str, message: str, history: Optional[list[dict]],
         if result:
             return result
     return _go_deeper(message, topic, kind, history, context)
+
+
+def _unclear(context: dict) -> dict:
+    return _say(
+        context,
+        ["Sorry, I'm not sure what you mean. Which part would you like me to explain?",
+         "Could you put that another way, so I can help properly?"],
+        "Maazrat, main samajh nahi saka. Aap kis baare mein pooch rahe hain?",
+        DEFAULT_SUGGESTIONS, "smalltalk")
+
+
+def _about_me(kind: str, context: dict) -> dict:
+    intro = ("I'm your IBDMS AI Health Assistant. I can help with blood donation, blood "
+             "requests, donor eligibility and other blood-related questions.")
+    if kind == "how_are_you":
+        english = [f"I'm doing well, thank you for asking. {intro}",
+                   "All good, thanks. What can I help you with?"]
+    else:
+        english = [intro, "I'm the IBDMS assistant, an AI, ready for your blood donation questions."]
+    return _say(context, english,
+                "Main IBDMS AI Health Assistant hoon. Khoon ke atiye, request aur "
+                "eligibility mein madad kar sakta hoon.",
+                DEFAULT_SUGGESTIONS, "smalltalk")
+
+
+def _is_certain(query: str) -> bool:
+    """Messages the rules are sure about, so the AI need not read them."""
+    suggested = {q for t in _PROJECT_KB for q in t["suggestions"]} | set(DEFAULT_SUGGESTIONS)
+    return bool(
+        query in suggested
+        or chat_followups.classify(query) or chat_followups.about_assistant(query)
+        or _detect_personal(query) or rag_engine.check_emergency(query)
+        or _compat_answer(query)
+    )
+
+
+def _topic_list() -> str:
+    return "\n".join(f"{t['id']}: {', '.join(t['phrases'][:7])}" for t in _PROJECT_KB
+                     if t["id"] not in ("hello", "thanks"))
+
+
+def _by_meaning(meaning: str, message: str, db, user_id, history, context) -> Optional[dict]:
+    """Act on what the AI model says the message means; None if it made no sense."""
+    label, _, detail = meaning.partition(":")
+    label, detail = label.strip().upper(), detail.strip()
+    # The model sometimes names a topic or record without its prefix.
+    bare = label.lower()
+    if any(t["id"] == bare for t in _PROJECT_KB) and bare not in ("hello", "thanks"):
+        label, detail = "APP", bare
+    elif bare in _PERSONAL_PATTERNS and not detail:
+        label, detail = "ACCOUNT", bare
+    if label in ("YES", "NO", "ACK", "THANKS", "BYE"):
+        return _short_reply(label.lower(), message, history, context)
+    if label == "SELF":
+        # Greetings have their own answer.
+        if _score_project(_normalize(message))[1] and _score_project(_normalize(message))[0]["id"] == "hello":
+            return None
+        return _about_me("who", context)
+    if label == "UNCLEAR":
+        return _unclear(context)
+    if label == "UNRELATED":
+        return _result(OUT_OF_SCOPE_REPLY, False, 0.0, DEFAULT_SUGGESTIONS, "fallback")
+    if label == "APP":
+        entry = next((t for t in _PROJECT_KB if t["id"] == detail.lower()), None)
+        if entry:
+            return _result(entry["answer"], True, 1.0, entry["suggestions"], "project",
+                           message, "project")
+    if label == "ACCOUNT" and detail.lower() in _PERSONAL_PATTERNS:
+        if db is None or user_id is None:
+            return _login_required()
+        return {**_personal_answer(detail.lower(), db, user_id), "topic": message, "kind": "personal"}
+    if label == "HEALTH" and detail:
+        hits = rag_engine.retrieve(detail)
+        if rag_engine.confidence_from_hits(detail, hits) > 0.0:
+            return _health_answer(detail, detail, hits, history, context)
+    return None
 
 
 def _context_from_history(history: Optional[list[dict]]) -> dict:
@@ -888,6 +989,10 @@ def _route(
     if context is None:
         context = _context_from_history(history)
     topic, kind = context.get("topic"), context.get("kind")
+
+    about = chat_followups.about_assistant(query)
+    if about:
+        return _about_me(about, context)
 
     # 0 — Short replies are answered from the conversation, not searched for.
     reply = chat_followups.classify(query)
@@ -959,6 +1064,10 @@ def _route(
             return _result(basic["response"], True, basic["confidence"], _RAG_FOLLOWUPS,
                            "health", retrieval_query, "health")
 
+    # A few stray words mid-conversation are unclear rather than off topic.
+    if topic and len(query.split()) <= 4:
+        return _unclear(context)
+
     return _result(OUT_OF_SCOPE_REPLY, False, 0.0, DEFAULT_SUGGESTIONS, "fallback")
 
 
@@ -973,19 +1082,26 @@ def answer(
     query = (query or "").strip()[:500]
     context = dict(context if context is not None else _context_from_history(history))
 
-    routed = query
+    routed = query = chat_followups.normalise(query)
     if chat_followups.is_roman_urdu(query):
         context["language"] = "Roman Urdu"
         if not chat_followups.classify(query):
             routed = rag_engine.to_english(query, GROQ_API_KEY) or query
 
-    result = _route(routed, db, user_id, history, context)
+    # The AI reads what was meant; the rules take over if it is unavailable.
+    result = None
+    if GROQ_API_KEY and not _is_certain(routed):
+        meaning = rag_engine.interpret(query, history, GROQ_API_KEY, _topic_list())
+        if meaning:
+            result = _by_meaning(meaning, query, db, user_id, history, context)
+    if result is None:
+        result = _route(routed, db, user_id, history, context)
 
     # Never send the same reply twice in a row. Account answers are live facts
     # and the emergency warning must always be shown, so both are left alone.
     # Only AI wording is compared loosely: fixed answers such as "A+ receives
     # from..." and "B- receives from..." look alike but say different things.
-    if result["source"] in ("personal", "emergency"):
+    if result["source"] in ("personal", "emergency", "smalltalk", "declined", "fallback"):
         return result
     if result["source"] == "rag_llm":
         if not _is_repeat(result["response"], context.get("last_reply")):
@@ -1003,6 +1119,12 @@ def answer(
         if retry["source"] == "rag_llm" and not _is_repeat(
                 retry["response"], context.get("last_reply")):
             return retry
+
+    if result["source"] == "project":
+        steps = _small_talk(
+            "That's the answer just above. Which step are you stuck on? You can also "
+            "choose one of the related questions below.", result["suggestions"])
+        return {**steps, "topic": result.get("topic"), "kind": result.get("kind")}
 
     clarify = _say(
         context,

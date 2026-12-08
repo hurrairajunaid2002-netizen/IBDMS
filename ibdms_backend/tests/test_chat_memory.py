@@ -105,7 +105,7 @@ class ChatMemory(unittest.TestCase):
         self.assertIn("Glad to help", replies[1])
         self.assertIn("Ali", replies[2])
         self.assertNotIn("?", replies[2])            # closing makes no new offer
-        self.assertEqual(replies[3], "Take care! 👋")
+        self.assertIn("here when you need me", replies[3])
         self.assertNotIn("?", replies[4])
         self.assertEqual(len(set(replies)), 5)
 
@@ -113,6 +113,8 @@ class ChatMemory(unittest.TestCase):
         asked = []
 
         def model(key, messages, name):
+            if "work out what a user means" in messages[0]["content"]:
+                return None
             asked.append(messages[-1]["content"])
             return ("Blood carries oxygen. Would you like to hear about blood groups?"
                     if len(asked) == 1 else "There are eight main blood groups.")
@@ -132,7 +134,7 @@ class ChatMemory(unittest.TestCase):
 
     def test_roman_urdu(self):
         self.assertIn("madad", self.say(self.ali, "theek hai")["reply"])
-        self.assertIn("hazir", self.say(self.ali, "nahi shukriya")["reply"])
+        self.assertIn("pooch", self.say(self.ali, "nahi shukriya")["reply"])
         asked = []
 
         def model(key, messages, name):
@@ -145,6 +147,66 @@ class ChatMemory(unittest.TestCase):
             reply = self.say(self.sara, "khoon kya hai?")
         self.assertEqual(reply["reply"], "Khoon aik fluid hai.")
         self.assertIn("Reply in Roman Urdu", asked[-1][0]["content"])
+
+    def test_typos_and_short_forms(self):
+        self.say(self.ali, "What is blood?")
+        self.say(self.ali, "okk")
+        for text in ("yess", "what", "what are u doing"):
+            self.assertTrue(self.say(self.ali, text)["in_scope"], text)
+        self.assertIn("AI Health Assistant", self.say(self.sara, "what are u doing")["reply"])
+        self.assertIn("Which part", self.say(self.ali, "what")["reply"])
+
+    def test_no_declines_the_offer_without_goodbye(self):
+        self.say(self.ali, "What is blood?")
+        self.say(self.ali, "ok")
+        reply = self.say(self.ali, "noo")["reply"]
+        self.assertIn("No problem", reply)
+        self.assertNotIn("Thank you for supporting", reply)
+
+    def test_ai_reads_follow_ups(self):
+        asked = []
+
+        def model(key, messages, name):
+            if "work out what a user means" in messages[0]["content"]:
+                return "HEALTH: What do white blood cells do?"
+            asked.append(messages[-1]["content"])
+            return f"Answer number {len(asked)}."
+
+        assistant.GROQ_API_KEY = "test"
+        with mock.patch.object(assistant.rag_engine, "_call_groq", model):
+            self.say(self.ali, "Explain blood components")
+            self.say(self.ali, "Explain the second one")
+        self.assertIn("white blood cells", asked[-1])
+
+    def test_emergency_and_account_messages_skip_the_interpreter(self):
+        self.say(self.ali, "What is blood?")
+        with mock.patch.object(assistant.rag_engine, "interpret") as interpret:
+            self.say(self.ali, "I have chest pain")
+            self.say(self.ali, "Who am I?")
+        interpret.assert_not_called()
+
+    def test_asking_for_a_donor_gives_the_request_steps(self):
+        for text in ("find me a donor", "I need A+ blood urgently", "can you get me blood"):
+            chat_new(self.db, {"user_id": self.ali})
+            self.assertIn("Request Blood", self.say(self.ali, text)["reply"], text)
+        for text in ("tell me", "yes help me"):
+            reply = self.say(self.ali, text)["reply"]
+            self.assertNotIn("not sure what you mean", reply, text)
+            self.assertNotIn("I can help you with", reply, text)
+        self.assertNotIn("Requesting blood", self.say(self.sara, "I want to donate blood")["reply"])
+
+    def test_ai_chooses_fixed_app_and_account_answers(self):
+        labels = {"khoon dene wala dhoondo": "APP: request_blood",
+                  "am i allowed to give again": "ACCOUNT: donor_status"}
+
+        def model(key, messages, name):
+            asked = messages[-1]["content"].split("NEW MESSAGE: ")
+            return labels.get(asked[-1], "not a label")
+
+        assistant.GROQ_API_KEY = "test"
+        with mock.patch.object(assistant.rag_engine, "_call_groq", model):
+            self.assertIn("Request Blood", self.say(self.ali, "khoon dene wala dhoondo")["reply"])
+            self.assertIn("not enrolled", self.say(self.ali, "am i allowed to give again")["reply"])
 
     def test_visitors_are_not_saved(self):
         self.say(None, "What is blood?")

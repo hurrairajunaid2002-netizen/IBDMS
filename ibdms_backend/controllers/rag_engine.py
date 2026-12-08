@@ -118,8 +118,8 @@ _SYSTEM_PROMPT = (
     "a source that is not in the provided context.\n"
     "6. You do not have access to the IBDMS database, live donor lists, blood "
     "stock, or any user's personal account data. If asked about those, say "
-    "that question needs the person to be logged in / check their account in "
-    "the app, and that you can only share general medical information here.\n"
+    "where to look in the app (the Request Blood, Active Alerts or Profile "
+    "tab). Do not tell them to log in: they are usually signed in already.\n"
     "7. Users are in Pakistan. When the context contains passages from "
     "Pakistani sources (Sindh Act 1997 / SBTA, Punjab Blood Transfusion "
     "Authority, Government of Pakistan policy), lead with the Pakistani "
@@ -140,7 +140,7 @@ _SYSTEM_PROMPT = (
 _EMERGENCY_PATTERNS = re.compile(
     r"(can'?t breathe|cannot breathe|difficulty breathing|severe bleeding|"
     r"won'?t stop bleeding|bleeding (a lot|heavily|won'?t stop)|"
-    r"losing consciousness|lost consciousness|passed out|unconscious|"
+    r"losing consciousness|lost consciousness|passed out|unconscious|not breathing|stopped breathing|"
     r"severe allergic reaction|anaphylaxis|throat (is )?swelling|"
     r"chest pain|can'?t feel|going into shock|severe shock|"
     r"after (my |the )?transfusion.*(fever|chills|pain|breath|rash))",
@@ -313,6 +313,49 @@ def to_english(message: str, api_key: str) -> Optional[str]:
     ]
     return (_call_groq(api_key, messages, _GROQ_MODEL_PRIMARY)
             or _call_groq(api_key, messages, _GROQ_MODEL_FALLBACK))
+
+
+_INTERPRET_PROMPT = (
+    "You work out what a user means in a chat with the assistant of IBDMS, a blood "
+    "donation app. Allow for any wording, typos, slang and Roman Urdu. Read the "
+    "message in the light of the earlier conversation. Never answer the user. "
+    "Output exactly one line, one of:\n"
+    "YES - accepts what was offered, or just asks to be told more (how, aur batao)\n"
+    "NO - declines it\n"
+    "ACK - merely acknowledges\n"
+    "THANKS - thanks the assistant\n"
+    "BYE - is clearly leaving\n"
+    "SELF - small talk, or a question about the assistant itself\n"
+    "APP: <topic id> - wants to do something in the app or know how it works; "
+    "use an id from APP TOPICS\n"
+    "ACCOUNT: <id> - asks about their own records; id is one of request_status, "
+    "donor_status (can they donate now or when), history, invitations, profile\n"
+    "HEALTH: <their question in English, understandable on its own> - about blood, "
+    "donation or health, with words like 'it' or 'the second one' replaced by what "
+    "they refer to\n"
+    "UNCLEAR - cannot tell what they mean\n"
+    "UNRELATED - nothing to do with blood, health or the app. Questions about "
+    "privacy, phone numbers, notifications, location or accounts are APP, not this"
+)
+
+
+def interpret(message: str, history: Optional[list[dict]], api_key: str,
+              topics: str = "") -> Optional[str]:
+    """One of the labels above, or None when the AI service cannot say."""
+    if not api_key:
+        return None
+    chat = "\n".join(
+        f"{'User' if t.get('role') == 'user' else 'Assistant'}: {str(t.get('content', ''))[:400]}"
+        for t in (history or [])[-4:]
+    )
+    messages = [
+        {"role": "system", "content": f"{_INTERPRET_PROMPT}\n\nAPP TOPICS:\n{topics}"},
+        {"role": "user", "content": f"CONVERSATION:\n{chat or '(none)'}\n\nNEW MESSAGE: {message}"},
+    ]
+    # The smaller model first: it has its own rate limit, leaving the larger for answers.
+    out = (_call_groq(api_key, messages, _GROQ_MODEL_FALLBACK)
+           or _call_groq(api_key, messages, _GROQ_MODEL_PRIMARY))
+    return out.strip().splitlines()[0].strip() if out else None
 
 
 def _fallback_from_chunks(hits: list[tuple[dict, float]]) -> str:

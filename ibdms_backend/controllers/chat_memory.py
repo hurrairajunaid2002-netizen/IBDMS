@@ -19,7 +19,7 @@ RESUME_HOURS = 6      # an idle chat older than this is not silently continued
 RETENTION_DAYS = 30   # chats are deleted this long after their last message
 _RECENT_TURNS = 6     # messages given to the AI model word for word
 _SHOWN_MESSAGES = 40  # messages returned to the chat screen
-_CHAT_ONLY = ("smalltalk", "closing", "farewell")  # replies that offer no content
+_CHAT_ONLY = ("smalltalk", "closing", "farewell", "declined", "fallback")  # replies that offer no content
 
 
 def first_name(db: Session, user_id: int) -> Optional[str]:
@@ -127,6 +127,7 @@ def load_context(db: Session, user_id: int) -> dict:
     if replies:
         context["last_reply"] = replies[-1].content
         context["closed"] = replies[-1].source in ("closing", "farewell")
+        context["declined"] = replies[-1].source == "declined"
     for m in reversed(replies):
         if m.source not in _CHAT_ONLY:
             if m.source != "personal":

@@ -15,6 +15,7 @@ import 'widgets/my_location_fab.dart';
 import 'widgets/donor_contact_block.dart';
 import 'widgets/match_decision_card.dart';
 import 'widgets/match_found_overlay.dart';
+import 'widgets/trust_factor.dart';
 
 /// Emergency Blood Search — open to ALL authenticated users.
 ///
@@ -246,12 +247,6 @@ class _EmergencyScreenState extends State<EmergencyScreen>
 
         if (_searchStatus == 'Pending') {
           _startCountdown();
-          final initialFound = _matchedDonors
-              .where((d) => d['status']?.toString() == 'FOUND')
-              .toList();
-          if (mounted && initialFound.isNotEmpty) {
-            await _triggerMatchPopups(initialFound);
-          }
           _startLivePolling();
         } else {
           _endSearch(fromBackend: true);
@@ -333,6 +328,8 @@ class _EmergencyScreenState extends State<EmergencyScreen>
         });
         unawaited(_triggerMatchPopups([match]));
       },
+      // Instant flip to "Donor Found" the moment a donor accepts.
+      onAccepted: (_) => unawaited(_fetchLive()),
     );
     _liveSync.startPolling(
       isActive: () => mounted && _isSearching && _activeRequestId != null,
@@ -340,26 +337,14 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     );
   }
 
-  /// New FOUND donors: a short notice only. The donor must accept before any
-  /// contact details are shared (see [_hydrateAcceptedContacts]).
+  /// Records match events as seen. Deliberately silent: a donor being alerted
+  /// is not a found donor. The "donor accepted" notice and contact details are
+  /// shown by [_hydrateAcceptedContacts] once the donor really accepts.
   Future<void> _triggerMatchPopups(List<Map<String, dynamic>> events) async {
     if (!mounted) return;
     for (final match in events) {
       final id = match['match_id'] as int?;
-      if (id == null || _liveSync.seenMatchIds.contains(id)) continue;
-      _liveSync.markMatchSeen(id);
-      if (match['status']?.toString() != 'FOUND') continue;
-      await MatchFoundOverlay.notifyUser();
-      if (!mounted) return;
-      final dist = match['distance_label']?.toString() ??
-          formatDistance(match['distance_km'] as num?, away: true);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-              'Compatible donor found ($dist). Waiting for them to accept…'),
-          duration: const Duration(seconds: 4),
-        ),
-      );
+      if (id != null) _liveSync.markMatchSeen(id);
     }
   }
 
@@ -404,7 +389,9 @@ class _EmergencyScreenState extends State<EmergencyScreen>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'A donor accepted your request!',
+                auth['exchange'] == true
+                    ? 'A replacement donor offered to help'
+                    : 'A donor accepted your request!',
                 style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w800,
                       color: Colors.green[800],
@@ -483,32 +470,19 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     } catch (_) {}
   }
 
-  void _scrollToDecisionCard() {
-    final ctx = _decisionSectionKey.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(
-        ctx,
-        duration: const Duration(milliseconds: 400),
-        curve: Curves.easeInOut,
-      );
-    }
-  }
+  /// True only once a donor has actually accepted this request.
+  bool get _donorFound => _matchedDonors.any((d) {
+        final s = d['status']?.toString() ?? '';
+        return s == 'ACCEPTED' || s == 'COMPLETED';
+      });
 
-  /// First donor still deciding (FOUND).
-  Map<String, dynamic>? get _waitingMatch {
-    for (final d in _matchedDonors) {
-      if ((d['status']?.toString() ?? '') == 'FOUND') return d;
-    }
-    return null;
-  }
-
-  /// Card to feature: an accepted donor first, otherwise the first waiting one.
+  /// Card to feature: the accepted donor. Null (no card) while still searching.
   Map<String, dynamic>? get _featuredMatch {
     for (final d in _matchedDonors) {
       final status = d['status']?.toString() ?? '';
       if (status == 'ACCEPTED' || status == 'COMPLETED') return d;
     }
-    return _waitingMatch;
+    return null;
   }
 
   Future<void> _cancelSearch() async {
@@ -589,7 +563,8 @@ class _EmergencyScreenState extends State<EmergencyScreen>
 
   String get _compatibilitySearchLabel {
     if (_compatibleDonorGroups.isEmpty) return '';
-    return 'Searching for compatible donors (${_compatibleDonorGroups.join(', ')})…';
+    return 'Alerting donors of all blood groups · compatible for transfusion: '
+        '${_compatibleDonorGroups.join(', ')}';
   }
 
   String get _countdownLabel {
@@ -604,7 +579,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     if (!_isSearching && !_searchComplete) return [];
     final isComplete = !_isSearching && _searchComplete;
     final color = isComplete
-        ? (_matchedCount > 0 ? Colors.green : Colors.grey)
+        ? (_donorFound ? Colors.green : Colors.grey)
         : Colors.blue;
     return [
       CircleMarker(
@@ -710,14 +685,6 @@ class _EmergencyScreenState extends State<EmergencyScreen>
             ),
       body: Column(
         children: [
-          if (_isSearching && _waitingMatch != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-              child: MatchFoundBanner(
-                match: _waitingMatch!,
-                onTap: _scrollToDecisionCard,
-              ),
-            ),
           _buildFilterBar(),
           Expanded(child: _buildMapBody()),
           if (_searchComplete) _buildResultPanel(),
@@ -1162,7 +1129,9 @@ class _EmergencyScreenState extends State<EmergencyScreen>
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'Searching within ${_currentRadiusKm.toInt()} km…',
+                      _donorFound
+                          ? 'Donor Found'
+                          : 'Searching for Donors within ${_currentRadiusKm.toInt()} km…',
                       style: const TextStyle(
                           fontWeight: FontWeight.bold, fontSize: 14),
                     ),
@@ -1269,24 +1238,34 @@ class _EmergencyScreenState extends State<EmergencyScreen>
               Row(
                 children: [
                   Icon(
-                    _matchedCount > 0
-                        ? Icons.group
-                        : Icons.person_search_outlined,
+                    _donorFound
+                        ? Icons.check_circle
+                        : (_matchedCount > 0
+                            ? Icons.hourglass_top
+                            : Icons.person_search_outlined),
                     size: 14,
-                    color: _matchedCount > 0
+                    color: _donorFound
                         ? Colors.green[700]
-                        : Colors.grey[500],
+                        : (_matchedCount > 0
+                            ? Colors.orange[800]
+                            : Colors.grey[500]),
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    _matchedCount > 0
-                        ? '$_matchedCount compatible donor(s) found within ${_currentRadiusKm.toInt()} km'
-                        : 'No donors in range yet — expanding soon…',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: _matchedCount > 0
-                          ? Colors.green[700]
-                          : Colors.grey[500],
+                  Expanded(
+                    child: Text(
+                      _donorFound
+                          ? 'A donor accepted your request'
+                          : (_matchedCount > 0
+                              ? 'Awaiting Donor Response — $_matchedCount eligible donor(s) alerted within ${_currentRadiusKm.toInt()} km'
+                              : 'No donors in range yet — expanding soon…'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: _donorFound
+                            ? Colors.green[700]
+                            : (_matchedCount > 0
+                                ? Colors.orange[800]
+                                : Colors.grey[500]),
+                      ),
                     ),
                   ),
                 ],
@@ -1354,7 +1333,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     final fulfilled = _searchStatus == 'Fulfilled';
     final statusColor = fulfilled ? Colors.green[800] : Colors.grey[700];
     final msg = fulfilled
-        ? '$_matchedCount donor(s) alerted within ${_currentRadiusKm.toInt()} km.'
+        ? 'Donor Found — ${_matchedDonors.where((d) => d['status'] == 'ACCEPTED' || d['status'] == 'COMPLETED').length} donor(s) accepted.'
         : _searchStatus == 'Unfulfilled'
             ? 'No donors found within 50 km — Admin notified.'
             : 'Search completed.';
@@ -1402,7 +1381,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
           if (_matchedDonors.isNotEmpty) ...[
             const Divider(height: 8),
             SizedBox(
-              height: 108,
+              height: 148,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: _matchedDonors.length,
@@ -1429,6 +1408,9 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     final phone = auth?['phone']?.toString();
     final showPhone =
         (status == 'ACCEPTED' || status == 'COMPLETED') && phone != null;
+    final trust = (status == 'ACCEPTED' || status == 'COMPLETED')
+        ? TrustFactor.fromJson(d['trust'] ?? auth?['trust'])
+        : null;
 
     Color badgeBg;
     Color badgeFg;
@@ -1452,7 +1434,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     }
 
     return Container(
-        width: 148,
+        width: 176,
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           color: Colors.blue[50],
@@ -1486,6 +1468,10 @@ class _EmergencyScreenState extends State<EmergencyScreen>
             else
               Text('🔒 Unlocks when donor accepts',
                   style: TextStyle(fontSize: 10, color: Colors.grey[600])),
+            if (trust != null) ...[
+              const SizedBox(height: 6),
+              TrustFactorBar(trust: trust),
+            ],
             const Spacer(),
             Container(
               padding:

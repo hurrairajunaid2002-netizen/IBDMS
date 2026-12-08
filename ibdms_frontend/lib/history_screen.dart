@@ -6,7 +6,9 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_config.dart';
+import 'services/trust_sync.dart';
 import 'widgets/donation_restriction_dialog.dart';
+import 'widgets/trust_factor.dart';
 
 /// Donor and recipient history in one place (mobile app and web share it).
 ///
@@ -34,6 +36,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   void initState() {
     super.initState();
+    TrustSync.latest.addListener(_onTrustChanged);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    TrustSync.latest.removeListener(_onTrustChanged);
+    super.dispose();
+  }
+
+  /// A donation was verified while this screen is open: reload so the new
+  /// entry and its "Trust Factor after" figure appear straight away. Skipped
+  /// when the screen already shows that score (no needless reload).
+  void _onTrustChanged() {
+    final latest = TrustSync.latest.value;
+    if (!mounted || latest == null) return;
+    if (latest == TrustFactor.fromJson(_donor['trust'])) return;
     _load();
   }
 
@@ -101,6 +120,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         _loaded = true;
         _loading = false;
       });
+      TrustSync.publish(_donor['trust']); // keep the other screens in step
       _showRestrictionIfNew();
     } catch (e) {
       debugPrint('History load failed: $e');
@@ -159,6 +179,21 @@ class _HistoryScreenState extends State<HistoryScreen> {
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
 
+  /// The donor's Trust Factor, shown above their donation list.
+  Widget? _trustHeader() {
+    final trust = TrustFactor.fromJson(_donor['trust']);
+    return trust == null ? null : TrustFactorCard(trust: trust);
+  }
+
+  /// Per-donation note: the score reached, or why it did not count.
+  String _trustNote(Map<String, dynamic> d) {
+    if (d['counts_towards_trust'] == false) {
+      return '\nNot counted towards Trust Factor';
+    }
+    final after = d['trust_score_after'];
+    return after is num ? '\nTrust Factor after: ${after.toInt()}%' : '';
+  }
+
   @override
   Widget build(BuildContext context) {
     final donated = _list(_donor, 'donations');
@@ -200,13 +235,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         summary:
                             '${_donor['total_donations'] ?? 0} unit(s) donated',
                         icon: Icons.volunteer_activism,
+                        header: _trustHeader(),
                         items: [
                           for (final d in donated)
                             _Entry(
-                              title:
-                                  'Donated ${d['units']} unit(s)${d['blood_group'] != null ? ' · ${d['blood_group']}' : ''}',
+                              title: d['exchange'] == true
+                                  ? 'Replacement donation for a ${d['blood_group']} request'
+                                  : 'Donated ${d['units']} unit(s)${d['blood_group'] != null ? ' · ${d['blood_group']}' : ''}',
                               subtitle:
-                                  '${d['donated_on']}${d['request_id'] != null ? ' · Request #${d['request_id']}' : ''}',
+                                  '${d['donated_on']}${d['request_id'] != null ? ' · Request #${d['request_id']}' : ''}'
+                                  '${_trustNote(d)}',
                             ),
                         ],
                       ),
@@ -218,8 +256,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         items: [
                           for (final r in received)
                             _Entry(
-                              title:
-                                  'Received ${r['units']} unit(s)${r['donor_name'] != null ? ' from ${r['donor_name']}' : ''}',
+                              title: r['exchange'] == true
+                                  ? 'Replacement donation by ${r['donor_name']} (${r['donor_blood_group'] ?? 'group unknown'})'
+                                  : 'Received ${r['units']} unit(s)${r['donor_name'] != null ? ' from ${r['donor_name']}' : ''}',
                               subtitle:
                                   '${r['received_on']}${r['request_id'] != null ? ' · Request #${r['request_id']}' : ''}',
                             ),
@@ -265,25 +304,34 @@ class _HistoryList extends StatelessWidget {
   final String summary;
   final IconData icon;
   final List<_Entry> items;
+  final Widget? header; // optional card above the summary line
 
   const _HistoryList({
     required this.emptyText,
     required this.summary,
     required this.icon,
     required this.items,
+    this.header,
   });
 
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 48, color: Colors.grey[400]),
-            const SizedBox(height: 12),
-            Text(emptyText, style: TextStyle(color: Colors.grey[600])),
-          ],
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (header != null) ...[header!, const SizedBox(height: 24)],
+                Icon(icon, size: 48, color: Colors.grey[400]),
+                const SizedBox(height: 12),
+                Text(emptyText, style: TextStyle(color: Colors.grey[600])),
+              ],
+            ),
+          ),
         ),
       );
     }
@@ -292,9 +340,13 @@ class _HistoryList extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: 720),
         child: ListView.separated(
           padding: const EdgeInsets.all(16),
-          itemCount: items.length + 1,
+          itemCount: items.length + 1 + (header != null ? 1 : 0),
           separatorBuilder: (_, _) => const SizedBox(height: 8),
           itemBuilder: (context, i) {
+            if (header != null) {
+              if (i == 0) return header!;
+              i -= 1;
+            }
             if (i == 0) {
               return Text(summary,
                   style: const TextStyle(

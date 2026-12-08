@@ -5,6 +5,8 @@ import 'package:http/http.dart' as http;
 
 import 'api_config.dart';
 import 'history_screen.dart';
+import 'services/trust_sync.dart';
+import 'widgets/trust_factor.dart';
 import 'login_screen.dart';
 
 /// User Profile — the person's own account details plus their history.
@@ -15,12 +17,21 @@ class UserProfileScreen extends StatefulWidget {
   final String userName;
   final bool embedInShell;
 
+  /// True while this tab is the one on screen. The shell keeps tabs alive, so
+  /// the profile re-reads the database whenever it becomes active again.
+  final bool isActive;
+
+  /// Replaces the network call (used by tests). Returns the /api/donor/profile JSON.
+  final Future<Map<String, dynamic>?> Function()? loadProfile;
+
   const UserProfileScreen({
     super.key,
     required this.token,
     required this.role,
     required this.userName,
     this.embedInShell = false,
+    this.isActive = true,
+    this.loadProfile,
   });
 
   @override
@@ -32,26 +43,66 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   String? _email;
   String? _phone;
   String? _bloodGroup;
+  TrustFactor? _trust; // only for enrolled donors
 
   @override
   void initState() {
     super.initState();
+    TrustSync.latest.addListener(_onTrustChanged);
     _loadAccount();
   }
 
+  @override
+  void dispose() {
+    TrustSync.latest.removeListener(_onTrustChanged);
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(UserProfileScreen old) {
+    super.didUpdateWidget(old);
+    // The tab stays alive in the background: re-read the database each time
+    // the user comes back to it, so the profile can never show stale data.
+    if (widget.isActive && !old.isActive) _loadAccount();
+  }
+
+  /// A donation was verified (or a screen read a newer score): show it at once.
+  void _onTrustChanged() {
+    final latest = TrustSync.latest.value;
+    if (!mounted || latest == null || latest == _trust) return;
+    // Only enrolled donors have a Trust Factor card.
+    if (_trust != null || _enrolled) setState(() => _trust = latest);
+  }
+
+  bool _enrolled = false;
+
   Future<void> _loadAccount() async {
     try {
-      final res = await http
-          .get(Uri.parse('${ApiConfig.baseUrl}/api/donor/profile'),
-              headers: ApiConfig.authHeaders(widget.token))
-          .timeout(const Duration(seconds: 12));
+      Map<String, dynamic>? data;
+      if (widget.loadProfile != null) {
+        data = await widget.loadProfile!();
+      } else {
+        final res = await http
+            .get(Uri.parse('${ApiConfig.baseUrl}/api/donor/profile'),
+                headers: ApiConfig.authHeaders(widget.token))
+            .timeout(const Duration(seconds: 12));
+        if (res.statusCode == 200) {
+          data = jsonDecode(res.body) as Map<String, dynamic>;
+        }
+      }
       if (!mounted) return;
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final account = data;
+      if (account != null) {
+        final enrolledProfile = account['donor_profile'];
+        TrustSync.publish(
+            enrolledProfile is Map ? enrolledProfile['trust'] : null);
         setState(() {
-          _email = data['email']?.toString();
-          _phone = data['phone_number']?.toString();
-          _bloodGroup = data['blood_group']?.toString();
+          _email = account['email']?.toString();
+          _phone = account['phone_number']?.toString();
+          _bloodGroup = account['blood_group']?.toString();
+          final donor = account['donor_profile'];
+          _enrolled = donor is Map;
+          _trust = donor is Map ? TrustFactor.fromJson(donor['trust']) : null;
           _loading = false;
         });
         return;
@@ -61,6 +112,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   }
 
   void _logout() {
+    TrustSync.clear();
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginScreen()),
       (_) => false,
@@ -149,6 +201,11 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                 ),
               ),
             ),
+
+            if (_trust != null) ...[
+              const SizedBox(height: 16),
+              TrustFactorCard(trust: _trust!),
+            ],
 
             const SizedBox(height: 16),
 

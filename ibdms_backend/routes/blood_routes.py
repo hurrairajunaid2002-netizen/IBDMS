@@ -27,6 +27,7 @@ from controllers.matching_service import (
     to_discovery_donor,
 )
 from controllers.recipient_service import get_or_create_recipient
+from controllers.trust_service import trust_for_user_ids
 from controllers.search_engine import STAGE_DURATION_SECONDS
 from controllers.notification_tasks import schedule_match_found_notifications
 from controllers.matching_engine import _dbg, parse_coords
@@ -45,9 +46,10 @@ def _build_discovery_list(
     matched: list,
 ) -> list[DiscoveryDonorDTO]:
     """
-    Donors shown to the recipient: live invitations (FOUND) plus donors who
-    accepted (kept even after the request is fulfilled). Declined / expired
-    invitations are hidden.
+    Donors shown to the recipient: ONLY donors who actually accepted (kept even
+    after the request is fulfilled). A FOUND row just means a donor was alerted
+    and has not answered, so it must never be presented as a found donor.
+    Pending, declined and expired invitations are hidden.
     """
     records = {
         r.donor_user_id: r
@@ -55,15 +57,19 @@ def _build_discovery_list(
         .filter(DonorMatchResponse.request_id == request_id)
         .all()
     }
-    visible = ("FOUND", "ACCEPTED", "COMPLETED")
+    visible = ("ACCEPTED", "COMPLETED")
     items: list[DiscoveryDonorDTO] = []
     seen_users: set[int] = set()
+    # Trust Factor for every donor who will be shown (one query).
+    trust_by_user = trust_for_user_ids(
+        db, [uid for uid, rec in records.items() if rec.status in visible]
+    )
 
     for d in matched:
         rec = records.get(d["user_id"])
-        if rec is not None and rec.status not in visible:
+        if rec is None or rec.status not in visible:
             continue
-        items.append(to_discovery_donor(d, rec))
+        items.append(to_discovery_donor(d, rec, trust_by_user.get(d["user_id"])))
         seen_users.add(d["user_id"])
 
     # Accepted donors that dropped out of the live search (request closed,
@@ -81,6 +87,7 @@ def _build_discovery_list(
                     "distance_km": float(rec.distance_km),
                 },
                 rec,
+                trust_by_user.get(uid),
             )
         )
     return items[:10]
@@ -322,7 +329,7 @@ def get_live_search_updates(
     new_events = [
         d
         for d in discovery
-        if d.match_id not in seen and d.status in ("FOUND", "ACCEPTED")
+        if d.match_id not in seen and d.status == "ACCEPTED"
     ]
     if new_events:
         _dbg(

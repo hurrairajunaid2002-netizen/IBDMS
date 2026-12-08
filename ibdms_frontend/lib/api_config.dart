@@ -26,9 +26,11 @@ class ApiConfig {
 
   /// Permanent Ngrok tunnel (matches ibdms_backend/.env NGROK_BASE_URL).
 
-  static const String ngrokBaseUrl =
+  /// Build with --dart-define=API_BASE_URL=https://... to use a hosted server.
 
-      'https://blah-curve-boxer.ngrok-free.dev';
+  static const String ngrokBaseUrl = String.fromEnvironment('API_BASE_URL',
+
+      defaultValue: 'https://blah-curve-boxer.ngrok-free.dev');
 
 
 

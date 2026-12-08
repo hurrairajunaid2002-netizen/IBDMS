@@ -41,6 +41,8 @@ from models import (  # noqa: F401
     DonorMatchResponse,
     DonorDonationHistory,
     RecipientReceiptHistory,
+    ChatConversation,
+    ChatMessage,
 )
 from routes import (
     auth_routes,
@@ -136,13 +138,13 @@ def _run_column_migrations() -> None:
         # v4.1 — match decision states (FOUND / ACCEPTED / CONTINUED_SEARCH)
         (
             "ALTER TABLE donor_match_responses MODIFY COLUMN status "
-            "ENUM('PENDING','FOUND','ACCEPTED','CONTINUED_SEARCH','REJECTED','COMPLETED') "
+            "ENUM('PENDING','FOUND','ACCEPTED','CONTINUED_SEARCH','REJECTED','COMPLETED','EXPIRED') "
             "NOT NULL DEFAULT 'FOUND'"
         ),
         "UPDATE donor_match_responses SET status='FOUND' WHERE status='PENDING'",
         (
             "ALTER TABLE donor_match_responses MODIFY COLUMN status "
-            "ENUM('FOUND','ACCEPTED','CONTINUED_SEARCH','REJECTED','COMPLETED') "
+            "ENUM('FOUND','ACCEPTED','CONTINUED_SEARCH','REJECTED','COMPLETED','EXPIRED') "
             "NOT NULL DEFAULT 'FOUND'"
         ),
         # v4.2 — donor consent: invitations carry a deadline and can EXPIRE
@@ -171,6 +173,10 @@ def _run_column_migrations() -> None:
         # v4.7 - medical screening date and ID-verified date of birth
         "ALTER TABLE donor_profiles ADD COLUMN screened_on DATE NULL",
         "ALTER TABLE donor_profiles ADD COLUMN dob_verified TINYINT(1) NOT NULL DEFAULT 0",
+        # v4.8 - Donor Trust Factor. Existing donations are treated as
+        # code-verified (the only confirmation flow the app used).
+        "ALTER TABLE donor_donation_history ADD COLUMN verified_via VARCHAR(12) NOT NULL DEFAULT 'CODE'",
+        "ALTER TABLE donor_donation_history ADD COLUMN trust_score_after INT NULL",
     ]
     with engine.connect() as conn:
         for sql in migrations:
@@ -366,6 +372,24 @@ def _udp_broadcaster() -> None:
         print(f"WARNING:  UDP broadcaster stopped: {exc}")
 
 
+def _backfill_trust_snapshots() -> None:
+    """Idempotent: fill trust_score_after on history rows that predate the feature."""
+    from config.database import SessionLocal
+    from controllers.trust_service import backfill_snapshots
+
+    db = SessionLocal()
+    try:
+        updated = backfill_snapshots(db)
+        db.commit()
+        if updated:
+            print(f"INFO:     Trust Factor snapshots backfilled for {updated} donation(s).")
+    except Exception as exc:
+        db.rollback()
+        print(f"WARNING:  Trust snapshot backfill skipped: {exc}")
+    finally:
+        db.close()
+
+
 # ── Application startup ───────────────────────────────────────────────────────
 
 @app.on_event("startup")
@@ -374,6 +398,7 @@ async def on_startup() -> None:
     _migrate_recipient_split()
     _migrate_blood_group_dedupe()
     _migrate_donation_history()
+    _backfill_trust_snapshots()
     _seed_admin()
     start_escalation_worker()
     init_notifications()

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'api_config.dart';
 import 'utils/eligibility_answers.dart';
+import 'widgets/chat_markdown.dart';
 
 /// AI Health Chatbot
 /// — 5-step guided eligibility assessment (state machine, runs offline)
@@ -60,6 +62,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   void initState() {
     super.initState();
     _showWelcome();
+    _loadHistory();
   }
 
   @override
@@ -70,29 +73,107 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     super.dispose();
   }
 
+  String? _name;
+  List<String> _suggestions = [];
+  int _chatRun = 0; // a reply for a chat that was left is dropped
+
   void _showWelcome() {
     _messages.clear();
-    _addBot(
-      'Hello! 👋 I am your **IBDMS Assistant**.\n\n'
-      'I can help you **use the app** — requesting blood, becoming a donor, how '
-      'matching and privacy work, your requests and history — and answer '
-      '**blood-donation & eligibility** questions.\n\n'
-      'Tap a topic below or type your question. '
-      'For a step-by-step personal eligibility check, tap '
-      '**Start Eligibility Check**.',
-      isIntro: true,
-    );
+    _addBot(_welcomeText(), isIntro: true);
   }
 
+  String _welcomeText() =>
+      '### Hello${_name == null ? '' : ', $_name'}. How can I help you today?\n'
+      'I am your **IBDMS Assistant**. I can help with:\n'
+      '- Requesting blood or becoming a donor\n'
+      '- Your requests, alerts and donation history\n'
+      '- Blood donation and eligibility questions\n\n'
+      'Ask a question, choose a topic below, or start the guided '
+      '**Eligibility Check**.';
+
+  /// Fetches the user's name and any chat still in progress.
+  Future<void> _loadHistory() async {
+    final run = _chatRun;
+    try {
+      final res = await http
+          .get(Uri.parse('${ApiConfig.baseUrl}/api/chatbot/history'),
+              headers: ApiConfig.authHeaders(widget.token))
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) return;
+      final data = json.decode(res.body) as Map<String, dynamic>;
+      // Do not overwrite anything the user has done in the meantime.
+      if (!mounted || run != _chatRun || _messages.length != 1) return;
+      setState(() {
+        _name = data['name']?.toString();
+        _messages[0] =
+            _ChatMessage(text: _welcomeText(), isUser: false, isIntro: true);
+        for (final m in (data['messages'] as List? ?? [])) {
+          _messages.add(_ChatMessage(
+              text: m['content'].toString(), isUser: m['role'] == 'user'));
+        }
+      });
+      if (_messages.length > 1) _scrollToBottom();
+    } catch (_) {
+      // Offline: the chat still works, starting empty.
+    }
+  }
+
+  /// Starts a new chat; the assistant no longer refers to the old one.
   void _resetConversation() {
+    _chatRun++;
     setState(() {
       _assessmentActive = false;
       _step = 0;
       _answers.clear();
       _assessmentRun++;
       _nextQuestionPending = false;
+      _botTyping = false;
+      _suggestions = [];
       _showWelcome();
     });
+    _send('POST', 'new');
+  }
+
+  Future<bool> _send(String method, String path) async {
+    try {
+      final uri = Uri.parse('${ApiConfig.baseUrl}/api/chatbot/$path');
+      final headers = ApiConfig.authHeaders(widget.token);
+      final res = await (method == 'DELETE'
+              ? http.delete(uri, headers: headers)
+              : http.post(uri, headers: headers))
+          .timeout(const Duration(seconds: 8));
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _deleteHistory() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete chat history?'),
+        content: const Text(
+            'This permanently removes your saved chats with the assistant. '
+            'Your donation and request records are not affected.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final ok = await _send('DELETE', 'history');
+    if (!mounted) return;
+    if (ok) _resetConversation();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(ok
+            ? 'Chat history deleted.'
+            : 'Could not delete the history. Please try again.')));
   }
 
   // ── Message helpers ───────────────────────────────────────────────────────
@@ -152,6 +233,8 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     if (text.isEmpty) return;
     // Wait for the next question to appear before taking another answer.
     if (_assessmentActive && _nextQuestionPending) return;
+    // One question at a time, so replies stay in order.
+    if (_botTyping) return;
     _input.clear();
     _addUser(text);
 
@@ -304,45 +387,40 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
 
   Future<void> _queryBackend(String message) async {
     setState(() => _botTyping = true);
-    try {
-      // Send the last few turns so the assistant can resolve follow-ups like
-      // "what causes it?" referring back to the previous answer.
-      final recentHistory = _messages
-          .where((m) => !m.isIntro)
-          .toList()
-          .reversed
-          .take(8)
-          .toList()
-          .reversed
-          .map((m) => {'role': m.isUser ? 'user' : 'assistant', 'content': m.text})
-          .toList();
+    final run = _chatRun;
+    void reply(String text) {
+      if (mounted && run == _chatRun) _addBot(text);
+    }
 
-      // POST with the auth token so the assistant can also answer questions
-      // about the signed-in user's own requests, eligibility and history.
+    try {
+      // The server keeps this user's chat memory, so only the new message is
+      // sent. Eligibility Check answers never leave the device.
       final res = await http
           .post(
             Uri.parse('${ApiConfig.baseUrl}/api/chatbot/message'),
             headers: ApiConfig.authHeaders(widget.token),
-            body: json.encode({'message': message, 'history': recentHistory}),
+            body: json.encode({'message': message}),
           )
           // Worst case the backend tries a primary LLM call then a fallback
           // model call (up to ~12s each) before giving up, so this must
           // comfortably exceed that.
           .timeout(const Duration(seconds: 30));
-      if (!mounted) return;
+      if (!mounted || run != _chatRun) return;
       if (res.statusCode == 200) {
         final data = json.decode(res.body);
-        _addBot(data['reply']?.toString() ?? 'No response from server.');
+        _suggestions = (data['suggestions'] as List? ?? [])
+            .map((e) => e.toString())
+            .toList();
+        reply(data['reply']?.toString() ?? 'No response from server.');
       } else {
-        _addBot(
-            'Server returned an error. Please check your connection and try again.');
+        reply('Something went wrong on our side. Please try again.');
       }
     } catch (_) {
-      _addBot(
-          'Could not reach the server. Check that the backend is running.\n\n'
-          '_Tip: You can still use the guided Eligibility Check offline._');
+      reply('I could not reach the server. Please check your connection and '
+          'try again.\n\n'
+          '_The guided Eligibility Check still works offline._');
     } finally {
-      if (mounted) setState(() => _botTyping = false);
+      if (mounted && run == _chatRun) setState(() => _botTyping = false);
     }
   }
 
@@ -373,13 +451,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
                   const Text('AI Health Assistant'),
                 ],
               ),
-              actions: [
-                IconButton(
-                  tooltip: 'Reset conversation',
-                  icon: const Icon(Icons.refresh),
-                  onPressed: _resetConversation,
-                ),
-              ],
+              actions: _headerActions(),
             ),
       body: Column(
         children: [
@@ -403,22 +475,22 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
                       ),
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Reset conversation',
-                    icon: const Icon(Icons.refresh, color: Colors.white),
-                    onPressed: _resetConversation,
-                  ),
+                  ..._headerActions(),
                 ],
               ),
             ),
           // Assessment progress bar
           if (_assessmentActive) _buildProgressBar(),
 
-          // Message list
+          // Message list, kept to a readable column on wide screens
           Expanded(
-            child: ListView.builder(
+            child: LayoutBuilder(builder: (_, box) => ListView.builder(
               controller: _scroll,
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+              padding: EdgeInsets.fromLTRB(
+                  box.maxWidth > 784 ? (box.maxWidth - 760) / 2 : 12,
+                  14,
+                  box.maxWidth > 784 ? (box.maxWidth - 760) / 2 : 12,
+                  4),
               itemCount: _messages.length + (_botTyping ? 1 : 0),
               itemBuilder: (_, i) {
                 if (_botTyping && i == _messages.length) {
@@ -426,7 +498,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
                 }
                 return _buildBubble(_messages[i]);
               },
-            ),
+            )),
           ),
 
           // Quick-reply chips (idle mode only)
@@ -498,46 +570,45 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     );
   }
 
+  List<Widget> _headerActions() => [
+        IconButton(
+          tooltip: 'New chat',
+          icon: const Icon(Icons.add_comment_outlined, color: Colors.white),
+          onPressed: _resetConversation,
+        ),
+        IconButton(
+          tooltip: 'Delete chat history',
+          icon: const Icon(Icons.delete_outline, color: Colors.white),
+          onPressed: _deleteHistory,
+        ),
+      ];
+
+  /// Follow-ups suggested by the last reply, or the common topics.
   Widget _buildQuickReplies() {
+    final topics = {for (final (label, icon) in _quickReplies) label: icon};
+    final labels =
+        _suggestions.isEmpty ? topics.keys.toList() : _suggestions;
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Common topics — tap to ask:',
-            style: TextStyle(
-                fontSize: 10,
-                color: Colors.grey[500],
-                letterSpacing: 0.3),
+      child: SizedBox(
+        height: 36,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: labels.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (_, i) => ActionChip(
+            label: Text(labels[i], style: const TextStyle(fontSize: 12)),
+            onPressed: () {
+              _addUser(labels[i]);
+              _queryBackend(labels[i]);
+            },
+            backgroundColor: Colors.white,
+            side: const BorderSide(color: Color(0xFFE2E8F0)),
+            shape: const StadiumBorder(),
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          const SizedBox(height: 6),
-          SizedBox(
-            height: 36,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _quickReplies.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (_, i) {
-                final (label, icon) = _quickReplies[i];
-                return ActionChip(
-                  avatar: Icon(icon, size: 14, color: const Color(0xFFB71C1C)),
-                  label: Text(label,
-                      style: const TextStyle(fontSize: 11)),
-                  onPressed: () {
-                    _addUser(label);
-                    _queryBackend(label);
-                  },
-                  backgroundColor: Colors.red[50],
-                  side: const BorderSide(color: Color(0xFFEF9A9A)),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                );
-              },
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -555,7 +626,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
               decoration: InputDecoration(
                 hintText: _assessmentActive
                     ? 'Type your answer (yes / no / number)…'
-                    : 'Ask anything about blood donation…',
+                    : 'Message IBDMS Assistant…',
                 hintStyle:
                     TextStyle(fontSize: 13, color: Colors.grey[400]),
                 border: OutlineInputBorder(
@@ -599,119 +670,79 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     );
   }
 
-  // ── Bubble ────────────────────────────────────────────────────────────────
+  // ── Messages ──────────────────────────────────────────────────────────────
+
+  Widget _avatar() => Container(
+        width: 30,
+        height: 30,
+        margin: const EdgeInsets.only(right: 10),
+        decoration: const BoxDecoration(
+            color: Color(0xFFB71C1C), shape: BoxShape.circle),
+        child: const Icon(Icons.smart_toy_outlined,
+            size: 17, color: Colors.white),
+      );
 
   Widget _buildBubble(_ChatMessage msg) {
-    return Align(
-      alignment:
-          msg.isUser ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * 0.80),
-        padding:
-            const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: msg.isUser
-              ? const Color(0xFFB71C1C)
-              : (msg.isIntro
-                  ? const Color(0xFFE3F2FD)
-                  : Colors.white),
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16),
-            topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(msg.isUser ? 16 : 4),
-            bottomRight: Radius.circular(msg.isUser ? 4 : 16),
-          ),
-          border: msg.isIntro
-              ? Border.all(color: const Color(0xFF90CAF9))
-              : (!msg.isUser
-                  ? Border.all(color: Colors.grey[200]!)
-                  : null),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withAlpha(12),
-              blurRadius: 4,
-              offset: const Offset(0, 2),
+    if (msg.isUser) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          margin: const EdgeInsets.only(left: 48, bottom: 14),
+          constraints: const BoxConstraints(maxWidth: 520),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+          decoration: const BoxDecoration(
+            color: Color(0xFFB71C1C),
+            borderRadius: BorderRadius.only(
+              topLeft: Radius.circular(18),
+              topRight: Radius.circular(18),
+              bottomLeft: Radius.circular(18),
+              bottomRight: Radius.circular(4),
             ),
-          ],
+          ),
+          child: Text(msg.text,
+              style: const TextStyle(
+                  color: Colors.white, fontSize: 14, height: 1.45)),
         ),
-        child: _renderMarkdown(msg.text, msg.isUser),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _avatar(),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFE5E7EB)),
+                  ),
+                  child: SelectionArea(child: ChatMarkdown(msg.text)),
+                ),
+                if (!msg.isIntro)
+                  IconButton(
+                    tooltip: 'Copy',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.copy_outlined,
+                        size: 15, color: Colors.grey[500]),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: msg.text));
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text('Copied to clipboard.')));
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
-  }
-
-  /// Renders a small subset of markdown: **bold**, _italic_, bullet lists.
-  Widget _renderMarkdown(String text, bool isUser) {
-    final Color baseColor = isUser ? Colors.white : Colors.grey[850]!;
-
-    final lines = text.split('\n');
-    final spans = <InlineSpan>[];
-
-    for (int li = 0; li < lines.length; li++) {
-      if (li > 0) spans.add(const TextSpan(text: '\n'));
-      final line = lines[li];
-
-      // Bullet line
-      if (line.trimLeft().startsWith('•') ||
-          line.trimLeft().startsWith('-')) {
-        spans.addAll(_parseInline(line, isUser, baseColor));
-        continue;
-      }
-      spans.addAll(_parseInline(line, isUser, baseColor));
-    }
-
-    return RichText(
-      text: TextSpan(
-        style: TextStyle(
-            color: baseColor, fontSize: 13.5, height: 1.5),
-        children: spans,
-      ),
-    );
-  }
-
-  List<InlineSpan> _parseInline(
-      String text, bool isUser, Color base) {
-    final spans = <InlineSpan>[];
-    // Patterns: **bold**, _italic_, `code`
-    final regex =
-        RegExp(r'\*\*(.*?)\*\*|_(.*?)_|`(.*?)`');
-    int last = 0;
-
-    for (final m in regex.allMatches(text)) {
-      if (m.start > last) {
-        spans.add(TextSpan(text: text.substring(last, m.start)));
-      }
-      if (m.group(1) != null) {
-        // Bold
-        spans.add(TextSpan(
-            text: m.group(1),
-            style: const TextStyle(fontWeight: FontWeight.bold)));
-      } else if (m.group(2) != null) {
-        // Italic
-        spans.add(TextSpan(
-            text: m.group(2),
-            style: TextStyle(
-                fontStyle: FontStyle.italic,
-                color: isUser
-                    ? Colors.white70
-                    : Colors.grey[600])));
-      } else if (m.group(3) != null) {
-        // Code / inline highlight
-        spans.add(TextSpan(
-            text: m.group(3),
-            style: TextStyle(
-                fontFamily: 'monospace',
-                color: isUser
-                    ? Colors.white
-                    : const Color(0xFFB71C1C))));
-      }
-      last = m.end;
-    }
-    if (last < text.length) {
-      spans.add(TextSpan(text: text.substring(last)));
-    }
-    return spans;
   }
 
   Widget _buildTypingIndicator() {

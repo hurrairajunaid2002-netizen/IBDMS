@@ -1,0 +1,62 @@
+[
+  {
+    "id": "pk_sindh_safe_blood_act",
+    "title": "Sindh Transfusion of Safe Blood Act, 1997 — what the law requires of blood banks (SBTA)",
+    "region": "Pakistan",
+    "tags": ["SBTA", "Sindh", "law", "Act 1997", "blood bank licence", "safe blood", "Provincial Blood Transfusion Authority", "professional donors", "penalty"],
+    "content": "The Sindh Transfusion of Safe Blood Act, 1997 (Sindh Act No. I of 1997) regulates the transfusion of safe blood and blood products in Sindh. It defines 'safe blood' as healthy human blood that is free from HIV, hepatitis B and C viruses and infective agents such as malarial parasites and Treponema pallidum (syphilis), or other agents the Government may notify. It establishes the Provincial Blood Transfusion Authority (commonly referred to as the Sindh Blood Transfusion Authority, SBTA). Under the Act: (1) no blood bank may receive or supply blood unless it is registered with the Authority and holds its licence (section 4); (2) the Authority adopts a uniform safe-transfusion policy, licenses and inspects blood banks, and must ensure the prescribed bio-safety measures and World Health Organization instructions are strictly followed (section 6); (3) every blood bank must select donors in accordance with the instructions issued by the Authority, screen donated blood in line with WHO instructions, have equipment for haemoglobin estimation, blood grouping, cross-matching, antibody detection and screening for HIV, hepatitis viruses, malaria and syphilis, and must prohibit acceptance of blood from professional blood donors (section 7); (4) any person contravening the Act is punishable with imprisonment up to two years, a fine up to five hundred thousand rupees, or both (section 9). Before any transfusion, the physician must ensure the blood is free from the specified infections (section 3).",
+    "source": "Government of Sindh — Sindh Transfusion of Safe Blood Act, 1997",
+    "url": "https://www.sindhlaws.gov.pk/setup/publications_SindhCode/PUB-16-000018.pdf",
+    "last_verified": "2026-12-06"
+  },
+  {
+    "id": "pk_donor_basic_criteria",
+    "title": "Pakistan donor criteria: age, weight, haemoglobin and donation interval (Punjab Blood Transfusion Authority standards)",
+    "region": "Pakistan",
+    "tags": ["age", "weight", "haemoglobin", "hemoglobin", "interval", "how often", "eligibility", "Pakistan", "PBTA", "Punjab", "donor selection", "minimum age", "50 kg"],
+    "content": "The Punjab Blood Transfusion Authority's Standards and Guidelines for Blood Establishments (2015), a Pakistani provincial standard, set these whole-blood donor criteria: minimum age 18 years; upper age limit of 60 for first-time donors, with no upper age limit for regular donors; minimum weight 50 kg (donors under 50 kg need a blood-volume calculation); haemoglobin of at least 13.0 g/dL for male donors and at least 12.5 g/dL for female donors; minimum interval between donations of 3 months for males and 4 months for females. Each donor must have a medical assessment before donating, including relevant medical history, physical examination and haemoglobin estimation, and donor selection must be done by a medical doctor (MBBS or equivalent recognised by PMDC). Donors who are drivers, heavy-machine operators or aircrew should donate only on a non-working day. Only donors who appear healthy and well should be selected, and donor privacy and confidentiality must be protected. Note: these are Punjab's published standards; other provinces and individual blood banks apply their own authority's instructions, and the blood bank's doctor makes the final eligibility decision.",
+    "source": "Punjab Blood Transfusion Authority — Standards and Guidelines for Blood Establishments, Punjab (2015)",
+    "url": "https://pbta.punjab.gov.pk/system/files/Guidelines.pdf",
+    "last_verified": "2026-12-06"
+  },
+  {
+    "id": "pk_donor_deferrals",
+    "title": "Pakistan donor deferral rules: temporary and permanent (Punjab Blood Transfusion Authority standards)",
+    "region": "Pakistan",
+    "tags": ["deferral", "deferred", "permanent", "temporary", "jaundice", "surgery", "dental", "hepatitis", "HIV", "syphilis", "diabetes", "heart", "cancer", "pregnant", "lactating", "breastfeeding", "aspirin", "vaccination", "dengue", "Pakistan"],
+    "content": "Under the Punjab Blood Transfusion Authority standards (2015): Donors with a history in the previous one year of jaundice, blood transfusion, major surgery or invasive dental treatment must be deferred for another one year. Donors with a history of, or currently suffering from, any of the following must be permanently deferred: hepatitis B, hepatitis C, HIV, syphilis, cardiovascular disease, central nervous system disease, malignancy (cancer), insulin-dependent diabetes mellitus, chronic respiratory disease, or chronic renal (kidney) disease. Pregnant and lactating women should not donate blood unless there is a neonatal consideration. Anyone currently undergoing medical investigations or referred for a specialist opinion should be advised not to donate until the investigations are complete. If a donor has taken drugs that affect platelet function (for example aspirin) within the last 5 days, the donation should not be used to prepare platelets. Suitability after vaccination is assessed by the medical officer in line with the vaccine's literature. During dengue epidemics donors should have a complete blood count before donation, and those with a low platelet count are deferred for 4 weeks. These are general rules; the blood bank's doctor decides each individual case.",
+    "source": "Punjab Blood Transfusion Authority — Standards and Guidelines for Blood Establishments, Punjab (2015)",
+    "url": "https://pbta.punjab.gov.pk/system/files/Guidelines.pdf",
+    "last_verified": "2026-12-06"
+  },
+  {
+    "id": "pk_voluntary_replacement_paid",
+    "title": "Voluntary, replacement and paid donors in Pakistan",
+    "region": "Pakistan",
+    "tags": ["voluntary", "replacement donor", "family donor", "paid donor", "professional donor", "directed donation", "non-remunerated", "Pakistan", "policy"],
+    "content": "Pakistan's regulations prohibit paid or professional blood donors: the Punjab standards state that donations from paid/professional donors are prohibited by law and that replacement/directed donations shall be discouraged, and the Sindh Transfusion of Safe Blood Act, 1997 requires every blood bank to refuse blood from professional donors. The National Blood Transfusion Policy (Government of Pakistan, March 2025) follows WHO's guidance in promoting voluntary, non-remunerated blood donation and plans a phased transition from replacement (family) donation to voluntary donation, including public education, recruitment and retention of voluntary donors from low-risk groups, and engagement with blood donor organisations.",
+    "source": "Government of Pakistan — National Blood Transfusion Policy (2025); Punjab Blood Transfusion Authority standards (2015); Sindh Act No. I of 1997",
+    "url": "https://iccbba.org/wp-content/uploads/Updated-National-Blood-Transfusion-and-Blood-Produ_251106_151555.pdf",
+    "last_verified": "2026-12-06"
+  },
+  {
+    "id": "pk_national_policy_2025",
+    "title": "Pakistan's National Blood Transfusion Policy (March 2025) and mandatory infection screening",
+    "region": "Pakistan",
+    "tags": ["national policy", "Government of Pakistan", "Islamabad Healthcare Regulatory Authority", "screening", "TTI", "CLIA", "NAT", "WHO", "2025", "hepatitis", "HIV", "malaria", "syphilis"],
+    "content": "The National Blood Transfusion Policy was developed by the Islamabad Healthcare Regulatory Authority, Government of Pakistan, in March 2025, in consultation with all provinces and areas of Pakistan. It states that Pakistan follows WHO's guidance and is a signatory to World Health Assembly resolutions on blood safety. The policy records that donated blood in Pakistan is required to be tested for hepatitis B and C, HIV, syphilis and malaria, and acknowledges that uniform screening standards have not been fully implemented because many blood banks still use rapid screening kits. It sets the direction of moving towards centralised, more reliable donor screening, with rapid tests replaced by CLIA screening and, where possible, followed by NAT. It also calls for blood establishments to comply with national and WHO standards and for collection from voluntary non-remunerated donors. The policy sets national direction; the specific donor-eligibility numbers used by a blood bank come from its provincial authority's standards.",
+    "source": "Government of Pakistan — National Blood Transfusion Policy, Islamabad Healthcare Regulatory Authority (March 2025)",
+    "url": "https://iccbba.org/wp-content/uploads/Updated-National-Blood-Transfusion-and-Blood-Produ_251106_151555.pdf",
+    "last_verified": "2026-12-06"
+  },
+  {
+    "id": "pk_apheresis_limits",
+    "title": "Pakistan apheresis donor limits: plasma, platelets and double red cells (Punjab standards)",
+    "region": "Pakistan",
+    "tags": ["apheresis", "plateletpheresis", "plasma donation", "double red cell", "limits", "Pakistan"],
+    "content": "The Punjab Blood Transfusion Authority standards (2015) set these apheresis donor limits: minimum pre-donation platelet count of 150 x 10^9/L, with a predicted post-procedure count not below 100 x 10^9/L; donors weighing 50-60 kg must have the extracorporeal volume calculated and never above 15% of total blood volume; double red cell collection requires donors over 70 kg and a haemoglobin of at least 14.0 g/dL for both sexes, with at least 6 months between double red cell donations; no more than 24 plasma/platelet apheresis procedures per year and normally at least 2 weeks between plateletpheresis procedures; no more than 15 litres of plasma per donor per year and 2.4 litres in any one month; and normally 4 weeks after a whole blood donation before donating plasma or platelets.",
+    "source": "Punjab Blood Transfusion Authority — Standards and Guidelines for Blood Establishments, Punjab (2015)",
+    "url": "https://pbta.punjab.gov.pk/system/files/Guidelines.pdf",
+    "last_verified": "2026-12-06"
+  }
+]

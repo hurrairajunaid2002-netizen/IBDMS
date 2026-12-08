@@ -31,6 +31,9 @@ from controllers.matching_service import (
     assert_request_owner,
     distance_label,
     count_accepted_matches,
+    count_exchange_pledges,
+    count_secured_matches,
+    is_exchange,
     donor_alias,
     expire_stale_matches,
     get_request_or_404,
@@ -46,6 +49,12 @@ from controllers.notification_tasks import (
 )
 
 from controllers.history_service import record_completed_donation
+from controllers.trust_service import (
+    VERIFIED_BY_RECIPIENT,
+    trust_for_donor,
+    trust_for_user_ids,
+    trust_from_count,
+)
 from controllers.ws_hub import hub
 
 router = APIRouter(prefix="/api/alerts", tags=["Alerts & Consent Pipeline"])
@@ -90,12 +99,21 @@ def get_alert_feed(
         .all()
     )
 
+    donor = db.query(DonorProfile).filter(DonorProfile.user_id == user_id).first()
     for match, req in donor_matches:
+        can_donate = bool(donor) and is_donor_compatible(
+            donor.blood_group, req.blood_group_needed
+        )
         if match.status == "FOUND":
             title = f"Urgent! {req.blood_group_needed} patient nearby"
             msg = (
                 f"A patient {distance_label(float(match.distance_km))} "
-                f"matches your blood type. Can you donate? Accept or decline."
+                f"needs {req.blood_group_needed} blood. "
+            ) + (
+                "Can you donate? Accept or decline."
+                if can_donate
+                else "Your group differs, but you can help as a replacement donor "
+                "at the blood bank. Accept or decline."
             )
         else:
             title = f"You accepted — {req.blood_group_needed} request"
@@ -111,6 +129,7 @@ def get_alert_feed(
                 request_id=req.request_id,
                 status=match.status,
                 blood_group=req.blood_group_needed,
+                can_donate=can_donate,
                 distance_km=float(match.distance_km),
                 respond_seconds_left=respond_seconds_left(match),
                 created_at=_iso(match.created_at),
@@ -200,19 +219,15 @@ def get_alert_feed(
                 )
             )
 
-        if found_matches or backup_count or accepted_count:
-            if found_matches:
-                msg = (
-                    f"We found {found_matches} donor(s) nearby. "
-                    f"Waiting for them to accept."
-                )
-            else:
-                msg = f"{accepted_count} donor(s) accepted."
+        # "Donor found" is reserved for a real acceptance. Alerts sent to donors
+        # (found_matches) are NOT a found donor, so they raise no recipient alert.
+        if accepted_count:
+            msg = f"{accepted_count} donor(s) accepted your request."
             alerts.append(
                 AlertFeedItemDTO(
                     alert_id=f"request-{req.request_id}",
                     alert_type="recipient_match_found",
-                    title=f"Match found — {req.blood_group_needed}",
+                    title=f"Donor found — {req.blood_group_needed}",
                     message=msg,
                     request_id=req.request_id,
                     status=req.status,
@@ -237,7 +252,7 @@ def get_alert_feed(
             (a.alert_type == "donor_match" and a.status in ("FOUND", "ACCEPTED"))
             or (
                 a.alert_type == "recipient_match_found"
-                and (a.payload or {}).get("found_count", 0) > 0
+                and (a.payload or {}).get("accepted_count", 0) > 0
             )
             or a.alert_type in ("donation_completed", "donor_withdrawn")
         )
@@ -251,7 +266,7 @@ def get_alert_feed(
     )
 
 
-def _recipient_contact(db: Session, req: BloodRequest) -> dict:
+def _recipient_contact(db: Session, req: BloodRequest, donor_user_id: int) -> dict:
     """Recipient details handed to the donor once the donor has accepted."""
     recipient = db.query(User).filter(User.user_id == req.recipient_user_id).first()
 
@@ -277,6 +292,7 @@ def _recipient_contact(db: Session, req: BloodRequest) -> dict:
         "email": (recipient.email or None) if recipient else None,
         "request_id": req.request_id,
         "blood_group": req.blood_group_needed,
+        "exchange": bool(donor_user_id) and is_exchange(db, donor_user_id, req),
         "units_required": req.units_required,
         "request_latitude": lat,
         "request_longitude": lon,
@@ -315,6 +331,18 @@ def _assert_donor_allowed(
             raise HTTPException(status_code=403, detail=reason)
 
 
+def _close_if_enough(db: Session, req: BloodRequest) -> None:
+    """A confirmed replacement donation can complete a request."""
+    db.flush()
+    if req.status == "Pending" and (
+        count_secured_matches(db, req.request_id) >= req.units_required
+    ):
+        req.status = "Fulfilled"
+        req.closed_at = datetime.utcnow()
+        db.flush()
+        expire_stale_matches(db)
+
+
 _COMPLETED_MESSAGE = (
     "A donor has confirmed their donation for your request. "
     "Thank you for using IBDMS."
@@ -332,6 +360,22 @@ def _push_donation_completed(match: DonorMatchResponse, req: BloodRequest) -> No
             "message": _COMPLETED_MESSAGE,
         },
     )
+
+
+def _push_trust_updated(db: Session, match: DonorMatchResponse) -> dict:
+    """
+    Tell the donor's open app their Trust Factor changed, the moment a donation
+    is recorded, so every screen updates without a refresh. Returns the payload
+    so the HTTP response can carry the same figures.
+    """
+    donor = (
+        db.query(DonorProfile)
+        .filter(DonorProfile.user_id == match.donor_user_id)
+        .first()
+    )
+    trust = trust_for_donor(db, donor.donor_id) if donor else trust_from_count(0)
+    hub.enqueue(match.donor_user_id, {"type": "trust_updated", "trust": trust})
+    return trust
 
 
 def _new_donation_code() -> str:
@@ -355,10 +399,17 @@ def _finalize_accept(
     `match` is the current user's FOUND invitation for that request.
     """
     now = datetime.utcnow()
-    accepted_before = count_accepted_matches(db, req.request_id)
-    if accepted_before >= req.units_required:
+    exchange = is_exchange(db, match.donor_user_id, req)
+    secured_before = count_secured_matches(db, req.request_id)
+    if secured_before >= req.units_required:
         raise HTTPException(
             status_code=409, detail="Enough donors have already accepted this request."
+        )
+    # Limits how many people receive the patient's contact details.
+    if exchange and count_exchange_pledges(db, req.request_id) >= req.units_required:
+        raise HTTPException(
+            status_code=409,
+            detail="Enough replacement donors have already offered to help.",
         )
 
     match.status = "ACCEPTED"
@@ -368,13 +419,44 @@ def _finalize_accept(
     # donor somehow re-accepts so the recipient's copy never goes stale.
     if not match.donation_code:
         match.donation_code = _new_donation_code()
-    if accepted_before + 1 >= req.units_required:
+    closed_for = []
+    if not exchange and secured_before + 1 >= req.units_required:
         req.status = "Fulfilled"
         req.closed_at = now
+        # Donors still holding an open invitation lose it; tell them instantly.
+        closed_for = [
+            m.donor_user_id
+            for m in db.query(DonorMatchResponse).filter(
+                DonorMatchResponse.request_id == req.request_id,
+                DonorMatchResponse.status == "FOUND",
+                DonorMatchResponse.match_id != match.match_id,
+            )
+        ]
         db.flush()
         expire_stale_matches(db)  # remaining invitations on this request lapse
     db.commit()
     db.refresh(match)
+
+    # Real-time sync: the recipient flips to "Donor found" only now, and any
+    # other donors still deciding see the request close.
+    hub.enqueue(
+        req.recipient_user_id,
+        {
+            "type": "match_accepted",
+            "status": "ACCEPTED",
+            "request_id": req.request_id,
+            "match_id": match.match_id,
+        },
+    )
+    for uid in closed_for:
+        hub.enqueue(
+            uid,
+            {
+                "type": "request_closed",
+                "status": "EXPIRED",
+                "request_id": req.request_id,
+            },
+        )
 
     donor = db.query(User).filter(User.user_id == match.donor_user_id).first()
     recipient = db.query(User).filter(User.user_id == req.recipient_user_id).first()
@@ -418,8 +500,9 @@ def _finalize_accept(
                 send_fcm_push,
                 recipient.fcm_token,
                 "A donor accepted your request",
-                f"{donor.full_name.split()[0]} agreed to donate "
-                f"{req.blood_group_needed} blood. Your confirmation code is "
+                f"{donor.full_name.split()[0]} agreed to "
+                + ("help as a replacement donor" if exchange else "donate")
+                + f" for your {req.blood_group_needed} request. Your confirmation code is "
                 f"{match.donation_code} — give it to the donor at the meeting point.",
                 {
                     "type": "match_accepted",
@@ -433,7 +516,7 @@ def _finalize_accept(
         match_id=match.match_id,
         status=match.status,
         message="Thank you! The recipient has been notified. Their contact details are below.",
-        recipient_contact=_recipient_contact(db, req),
+        recipient_contact=_recipient_contact(db, req, match.donor_user_id),
     )
 
 
@@ -467,7 +550,12 @@ def connect_with_donor(
         match_id=match.match_id,
         status=match.status,
         message="Donor accepted. Contact details are available.",
-        overview=to_match_overview(match, req, donor.full_name if donor else "Donor"),
+        overview=to_match_overview(
+            match,
+            req,
+            donor.full_name if donor else "Donor",
+            trust_for_user_ids(db, [match.donor_user_id]).get(match.donor_user_id),
+        ),
         authorized=to_authorized_donor(db, match, req),
     )
 
@@ -512,7 +600,7 @@ def donor_accept_match(
             match_id=match.match_id,
             status=match.status,
             message="You already accepted this request.",
-            recipient_contact=_recipient_contact(db, req),
+            recipient_contact=_recipient_contact(db, req, match.donor_user_id),
         )
     if match.status == "EXPIRED" and match.expires_at is not None:
         raise HTTPException(status_code=410, detail="This invitation has expired.")
@@ -529,7 +617,6 @@ def donor_accept_match(
         match.expires_at = None
         db.commit()
         raise HTTPException(status_code=409, detail="This request is no longer open.")
-
     return _finalize_accept(db, background_tasks, match, req)
 
 
@@ -586,14 +673,6 @@ def volunteer_for_request(
         )
     if req.status != "Pending":
         raise HTTPException(status_code=409, detail="This request is no longer open.")
-    if not is_donor_compatible(donor.blood_group, req.blood_group_needed):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Your blood group ({donor.blood_group or 'unknown'}) is not "
-                f"compatible with this {req.blood_group_needed} request."
-            ),
-        )
 
     distance = 0.0
     if donor.gps_latitude is not None and donor.gps_longitude is not None:
@@ -620,7 +699,7 @@ def volunteer_for_request(
             match_id=match.match_id,
             status=match.status,
             message="You already accepted this request.",
-            recipient_contact=_recipient_contact(db, req),
+            recipient_contact=_recipient_contact(db, req, match.donor_user_id),
         )
 
     # An invitation that ran out of time cannot be taken up by volunteering.
@@ -715,9 +794,13 @@ def complete_match(
     match.status = "COMPLETED"
     match.updated_at = datetime.utcnow()
     match.donation_code = None  # code consumed once the donation is recorded
-    record_completed_donation(db, match, req)
+    # Confirmed by the recipient without the donor's code: kept in the history
+    # but it does not count towards the donor's Trust Factor.
+    record_completed_donation(db, match, req, verified_via=VERIFIED_BY_RECIPIENT)
+    _close_if_enough(db, req)
     db.commit()
     _push_donation_completed(match, req)
+    trust = _push_trust_updated(db, match)
     schedule_donation_completed_emails(background_tasks, db, match, req)
 
     authorized = to_authorized_donor(db, match, req)
@@ -726,6 +809,7 @@ def complete_match(
         status=match.status,
         message="Match marked complete.",
         authorized=authorized,
+        trust=trust,
     )
 
 
@@ -785,15 +869,18 @@ def verify_donation(
     match.updated_at = datetime.utcnow()
     match.donation_code = None  # single-use
     record_completed_donation(db, match, req)
+    _close_if_enough(db, req)
     db.commit()
     _push_donation_completed(match, req)
+    trust = _push_trust_updated(db, match)
     schedule_donation_completed_emails(background_tasks, db, match, req)
 
     return MatchActionResponseDTO(
         match_id=match.match_id,
         status=match.status,
         message="Donation confirmed and recorded. Thank you for saving a life!",
-        recipient_contact=_recipient_contact(db, req),
+        recipient_contact=_recipient_contact(db, req, match.donor_user_id),
+        trust=trust,
     )
 
 
@@ -816,7 +903,10 @@ def get_match_detail(
 
     donor = db.query(User).filter(User.user_id == match.donor_user_id).first()
     overview = to_match_overview(
-        match, req, donor.full_name if donor else "Donor"
+        match,
+        req,
+        donor.full_name if donor else "Donor",
+        trust_for_user_ids(db, [match.donor_user_id]).get(match.donor_user_id),
     )
 
     if match.status in ("ACCEPTED", "COMPLETED"):
@@ -833,7 +923,7 @@ def get_match_detail(
             status=match.status,
             message="Authorized match details.",
             overview=overview,
-            recipient_contact=_recipient_contact(db, req),
+            recipient_contact=_recipient_contact(db, req, match.donor_user_id),
         )
 
     return MatchActionResponseDTO(

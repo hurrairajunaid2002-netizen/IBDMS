@@ -14,7 +14,8 @@ from controllers.matching_service import (
     INITIAL_RADIUS_KM,
     MAX_RADIUS_KM,
     STEP_KM,
-    count_accepted_matches,
+    count_exchange_pledges,
+    count_secured_matches,
     next_radius_tier,
     push_found_ws_events,
     expire_stale_matches,
@@ -25,6 +26,8 @@ from controllers.notification_tasks import notify_match_found_worker
 
 POLL_INTERVAL_SECONDS: int = 30
 STAGE_DURATION_SECONDS: int = 120
+# How long a request at maximum radius waits for a replacement donor to donate.
+EXCHANGE_WAIT_SECONDS: int = 48 * 3600
 
 
 def _run_escalation_cycle() -> None:
@@ -56,7 +59,13 @@ def _run_escalation_cycle() -> None:
             current_r = float(req.current_radius_km or INITIAL_RADIUS_KM)
 
             if current_r >= MAX_RADIUS_KM:
-                accepted = count_accepted_matches(db, req.request_id)
+                accepted = count_secured_matches(db, req.request_id)
+                if (
+                    accepted < req.units_required
+                    and elapsed < EXCHANGE_WAIT_SECONDS
+                    and count_exchange_pledges(db, req.request_id)
+                ):
+                    continue  # stays open so the replacement donation can happen
                 if accepted >= req.units_required:
                     req.status = "Fulfilled"
                     req.closed_at = now
@@ -92,7 +101,7 @@ def _run_escalation_cycle() -> None:
                 notify_match_found_worker(db, req, newly_found, donor_lookup)
                 push_found_ws_events(db, req, newly_found, donor_lookup)
 
-            accepted = count_accepted_matches(db, req.request_id)
+            accepted = count_secured_matches(db, req.request_id)
             if accepted >= req.units_required:
                 req.status = "Fulfilled"
                 req.closed_at = now

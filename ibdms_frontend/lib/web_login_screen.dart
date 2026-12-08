@@ -172,7 +172,11 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
       body: LayoutBuilder(builder: (context, constraints) {
         final wide = constraints.maxWidth > 900;
         if (wide) return _DesktopLayout(state: this);
-        return _MobileLayout(state: this);
+        return _MobileLayout(
+          state: this,
+          // Read here, above the Scaffold, which hides it from its body.
+          keyboardInset: MediaQuery.viewInsetsOf(this.context).bottom,
+        );
       }),
     );
   }
@@ -216,15 +220,8 @@ class _DesktopLayout extends StatelessWidget {
                 const Spacer(),
                 // Logo
                 Row(children: [
-                  Container(
-                    width: 44, height: 44,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.bloodtype, color: Colors.white, size: 26),
-                  ),
-                  const SizedBox(width: 12),
+                  const LoginLogo(height: 72),
+                  const SizedBox(width: 14),
                   const Text('IBDMS',
                       style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Colors.white)),
                 ]),
@@ -295,24 +292,25 @@ class _DesktopLayout extends StatelessWidget {
 
 class _MobileLayout extends StatelessWidget {
   final _WebLoginScreenState state;
-  const _MobileLayout({required this.state});
+  final double keyboardInset;
+  const _MobileLayout({required this.state, required this.keyboardInset});
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(28),
+    final compact = authCompact(context);
+    return FitToScreen(
+      keyboardInset: keyboardInset,
+      maxWidth: 520,
+      padding: EdgeInsets.symmetric(horizontal: 24, vertical: compact ? 12 : 28),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          const SizedBox(height: 40),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Container(width: 36, height: 36,
-              decoration: BoxDecoration(color: _red, borderRadius: BorderRadius.circular(10)),
-              child: const Icon(Icons.bloodtype, color: Colors.white, size: 22),
-            ),
-            const SizedBox(width: 10),
+            const LoginLogo(height: 64),
+            const SizedBox(width: 12),
             const Text('IBDMS', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: _slate900)),
           ]),
-          const SizedBox(height: 36),
+          SizedBox(height: compact ? 16 : 36),
           _LoginForm(state: state),
         ],
       ),
@@ -328,6 +326,9 @@ class _LoginForm extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Only the narrow layout is tightened; desktop keeps its spacing.
+    final compact =
+        authCompact(context) && MediaQuery.sizeOf(context).width <= 900;
     return Form(
       key: state._formKey,
       child: Column(
@@ -338,12 +339,12 @@ class _LoginForm extends StatelessWidget {
             onSwitch: () => Navigator.of(context)
                 .pushReplacement(authRoute(const WebSignupScreen())),
           ),
-          const SizedBox(height: 24),
+          SizedBox(height: compact ? 14 : 24),
           const AuthHeading(
             title: 'Welcome back',
             subtitle: 'Sign in to request blood or respond as a donor.',
           ),
-          const SizedBox(height: 32),
+          SizedBox(height: compact ? 14 : 32),
 
           // Email
           _WebField(
@@ -418,7 +419,7 @@ class _LoginForm extends StatelessWidget {
                   : const Text('Sign In', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
             ),
           ),
-          const SizedBox(height: 20),
+          SizedBox(height: compact ? 12 : 20),
 
           // Divider
           Row(children: [
@@ -429,7 +430,7 @@ class _LoginForm extends StatelessWidget {
             ),
             const Expanded(child: Divider()),
           ]),
-          const SizedBox(height: 20),
+          SizedBox(height: compact ? 12 : 20),
 
           // Google Sign-In
           SizedBox(
@@ -447,8 +448,11 @@ class _LoginForm extends StatelessWidget {
                   : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                       _GoogleIcon(),
                       const SizedBox(width: 10),
-                      const Text('Continue with Google',
-                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                      const Flexible(
+                        child: Text('Continue with Google',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                      ),
                     ]),
             ),
           ),

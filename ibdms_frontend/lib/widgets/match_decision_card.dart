@@ -4,6 +4,7 @@ import 'live_countdown.dart';
 import '../services/match_response_service.dart';
 import '../utils/distance_format.dart';
 import 'donor_contact_block.dart';
+import 'trust_factor.dart';
 
 const _red = Color(0xFFB71C1C);
 const _redLight = Color(0xFFFEE2E2);
@@ -35,6 +36,8 @@ class MatchDecisionCard extends StatelessWidget {
     final status = match['status']?.toString() ?? 'FOUND';
     final accepted = status == 'ACCEPTED' || status == 'COMPLETED';
     final secondsLeft = match['respond_seconds_left'] as int?;
+    // Shown once a donor has actually accepted: how proven this donor is.
+    final trust = TrustFactor.fromJson(match['trust'] ?? authorized?['trust']);
 
     return Material(
       elevation: 6,
@@ -71,7 +74,7 @@ class MatchDecisionCard extends StatelessWidget {
                       Text(
                         accepted
                             ? 'Donor accepted!'
-                            : 'Donor found — waiting for reply',
+                            : 'Awaiting donor response',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 15,
@@ -101,6 +104,10 @@ class MatchDecisionCard extends StatelessWidget {
             _infoRow(Icons.bloodtype, 'Blood type', blood),
             const SizedBox(height: 6),
             _infoRow(Icons.place_outlined, 'Distance', distLabel),
+            if (accepted && trust != null) ...[
+              const SizedBox(height: 12),
+              TrustFactorCard(trust: trust, title: 'Donor Trust Factor'),
+            ],
             if (!accepted) ...[
               const SizedBox(height: 12),
               Container(

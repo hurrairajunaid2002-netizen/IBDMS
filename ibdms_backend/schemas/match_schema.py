@@ -2,6 +2,16 @@ from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
+class TrustDTO(BaseModel):
+    """Donor Trust Factor — derived from verified donations (display only)."""
+
+    score: int = 0  # 0-100 (%)
+    level: str = "New Donor"
+    verified_donations: int = 0
+    next_level: Optional[str] = None
+    donations_to_next: Optional[int] = None
+
+
 class DiscoveryDonorDTO(BaseModel):
     """Phase 1 — non-sensitive discovery payload (FOUND / CONTINUED_SEARCH)."""
 
@@ -13,6 +23,7 @@ class DiscoveryDonorDTO(BaseModel):
     status: str = "FOUND"
     requires_decision: bool = False
     respond_seconds_left: Optional[int] = None
+    trust: Optional[TrustDTO] = None
 
 
 class MatchOverviewDTO(BaseModel):
@@ -27,6 +38,7 @@ class MatchOverviewDTO(BaseModel):
     status: str
     requires_decision: bool = False
     respond_seconds_left: Optional[int] = None
+    trust: Optional[TrustDTO] = None
 
 
 class AuthorizedDonorDTO(BaseModel):
@@ -53,6 +65,8 @@ class AuthorizedDonorDTO(BaseModel):
     # Hand-off verification code — shown ONLY to the recipient, who reads it to
     # the donor at the meeting point. Never included in the donor-facing payload.
     donation_code: Optional[str] = None
+    exchange: bool = False  # replacement donor: blood not for this patient
+    trust: Optional[TrustDTO] = None
 
 
 class DiscoveryRequestDTO(BaseModel):
@@ -68,6 +82,7 @@ class DiscoveryRequestDTO(BaseModel):
     match_id: Optional[int] = None
     match_status: Optional[str] = None
     respond_seconds_left: Optional[int] = None
+    can_donate: bool = True  # viewer's blood group is compatible
 
 
 class BloodRequestStatusDTO(BaseModel):
@@ -114,6 +129,7 @@ class AlertFeedItemDTO(BaseModel):
     request_id: Optional[int] = None
     status: str
     blood_group: Optional[str] = None
+    can_donate: bool = True  # viewer's blood group is compatible
     distance_km: Optional[float] = None
     respond_seconds_left: Optional[int] = None
     created_at: Optional[str] = None
@@ -135,6 +151,8 @@ class MatchActionResponseDTO(BaseModel):
     authorized: Optional[AuthorizedDonorDTO] = None
     recipient_contact: Optional[dict] = None
     search_continues: bool = False
+    # Donor's refreshed Trust Factor, returned when a donation was just recorded.
+    trust: Optional[TrustDTO] = None
 
 
 class NearbyRequestsDTO(BaseModel):

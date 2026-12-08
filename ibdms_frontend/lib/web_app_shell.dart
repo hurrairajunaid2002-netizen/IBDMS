@@ -122,6 +122,7 @@ class _WebAppShellState extends State<WebAppShell> {
             embedInShell: true);
       case 3:
         return UserProfileScreen(
+            isActive: _selectedIndex == 3,
             token: _token,
             role: _shownRole,
             userName: widget.userName,
@@ -225,6 +226,8 @@ class _WebAppShellState extends State<WebAppShell> {
     return DonorAlertHost(
       token: _token,
       enabled: !_needsRoleSelection,
+      // Invitations pop up only in Donor mode, never for a recipient.
+      donorMode: _donorMode,
       onGoToDonate: () => _openTab(alertsTab),
       child: _buildShell(),
     );

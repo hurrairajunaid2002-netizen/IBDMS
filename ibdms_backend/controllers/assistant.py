@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from difflib import SequenceMatcher
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
 from config.settings import GROQ_API_KEY
-from controllers import rag_engine
+from controllers import chat_followups, rag_engine
+from controllers.chatbot_controller import process_chat_message
 from controllers.blood_compatibility import compatible_donor_groups, normalize_blood_group
 
 DEFAULT_SUGGESTIONS = [
@@ -38,10 +40,10 @@ DEFAULT_SUGGESTIONS = [
 ]
 
 OUT_OF_SCOPE_REPLY = (
-    "I can only help with the **IBDMS blood donation system** — requesting blood, "
-    "becoming a donor, how matching and privacy work, your account, alerts and "
-    "history, and blood-donation eligibility.\n\n"
-    "Try asking one of the questions below."
+    "That is outside what I can help with. I specialise in the **IBDMS blood "
+    "donation system**: requesting blood, becoming a donor, matching and privacy, "
+    "your account, alerts and history, and blood-donation eligibility.\n\n"
+    "Here are a few things you could ask me."
 )
 
 
@@ -58,8 +60,8 @@ _PROJECT_KB: list[dict] = [
             "**IBDMS — Intelligent Blood Donation Management System**\n\n"
             "It connects people who urgently need blood with compatible donors nearby.\n\n"
             "• A recipient posts a request (blood group, units, urgency, location).\n"
-            "• The system finds medically compatible donors by real distance, "
-            "starting at 5 km and widening up to 50 km.\n"
+            "• The system alerts nearby donors of **all blood groups** by real distance, "
+            "starting at 5 km and widening up to 50 km. Other blood groups can help as replacement donors.\n"
             "• Donors are invited and **choose to accept or decline**.\n"
             "• Contact details are shared only after a donor accepts.\n\n"
             "The mobile app and the website use the same account and the same data."
@@ -154,15 +156,15 @@ _PROJECT_KB: list[dict] = [
                     "who gets matched", "who can be matched", "donor matching"],
         "answer": (
             "**How donor matching works**\n\n"
-            "1. **Blood compatibility** — only donors whose blood group can safely be given to "
-            "the patient are considered (for example an A+ patient can receive A+, A-, O+, O-).\n"
+            "1. **Blood compatibility** — donors of every blood group are alerted and may offer help. "
+            "Only compatible blood can be transfused; others help as replacement donors (for example an A+ patient can receive A+, A-, O+, O-).\n"
             "2. **Distance** — real straight-line distance from the request location, "
             "starting within **5 km** and growing by 5 km every 2 minutes up to **50 km**.\n"
             "3. **Availability** — donors must be **Active**, and not within their "
-            "**60-day rest** after a donation. You are never matched with yourself.\n"
-            "4. **Consent** — each matching donor is invited and has **1 minute** to accept or decline."
+            "**56-day rest** after a donation. You are never matched with yourself.\n"
+            "4. **Consent** — each alerted donor has **1 minute** to respond."
         ),
-        "suggestions": ["What is the search radius?", "Is my contact number private?", "What is the 60 day rule?"],
+        "suggestions": ["What is the search radius?", "Is my contact number private?", "What is the 56 day rule?"],
     },
     {
         "id": "radius",
@@ -228,7 +230,7 @@ _PROJECT_KB: list[dict] = [
             "• **Decline** — the request is dismissed and you won't be asked again for it.\n"
             "• If enough donors have already accepted, the request closes and further invitations expire."
         ),
-        "suggestions": ["Is my contact number private?", "What is the 60 day rule?", "How do I become a donor?"],
+        "suggestions": ["Is my contact number private?", "What is the 56 day rule?", "How do I become a donor?"],
     },
     {
         "id": "become_donor",
@@ -245,7 +247,7 @@ _PROJECT_KB: list[dict] = [
             "Keep the app's location permission on so nearby recipients can find you. "
             "You can switch yourself to Inactive any time."
         ),
-        "suggestions": ["Am I eligible to donate?", "What does Active / Inactive mean?", "What is the 60 day rule?"],
+        "suggestions": ["Am I eligible to donate?", "What does Active / Inactive mean?", "What is the 56 day rule?"],
     },
     {
         "id": "availability",
@@ -258,19 +260,19 @@ _PROJECT_KB: list[dict] = [
             "• **Inactive** — you are hidden from searches. Toggle it on the **Alerts** tab.\n"
             "• **Locked** — set by an administrator; you cannot be matched until it is lifted.\n\n"
             "Not receiving requests? Make sure you are Active, location permission is on, "
-            "you are not in your 60-day rest, and notifications are allowed."
+            "you are not in your 56-day rest, and notifications are allowed."
         ),
-        "suggestions": ["What is the 60 day rule?", "How do notifications work?"],
+        "suggestions": ["What is the 56 day rule?", "How do notifications work?"],
     },
     {
         "id": "cooldown",
-        "phrases": ["60 day", "60 days", "60-day", "sixty day", "rest period", "cooldown period",
+        "phrases": ["56 day", "56 days", "56-day", "60 day", "60 days", "60-day", "sixty day", "rest period", "cooldown period",
                     "waiting period", "donate again", "next donation", "how soon can i donate",
                     "deferral", "recently donated", "after i donate"],
         "answer": (
-            "**The 60-day rest rule**\n\n"
+            "**The 56-day rest rule**\n\n"
             "After a completed donation you are automatically excluded from matching for "
-            "**60 days** so your body can recover (medical guidance is at least 56 days "
+            "**56 days** so your body can recover (the recommended minimum "
             "between whole-blood donations). After that you are matched again automatically.\n\n"
             "Ask me **\"when can I donate again?\"** to see your own date."
         ),
@@ -463,16 +465,16 @@ _PROJECT_KB: list[dict] = [
     {
         "id": "thanks",
         "phrases": ["thanks", "thank you", "thx", "great", "awesome", "perfect", "ok thanks"],
-        "answer": "You're welcome! 🩸 Every donation can save lives. Ask me anything else about IBDMS.",
+        "answer": "You're very welcome. If there is anything else about blood donation or IBDMS, I'm here to help.",
         "suggestions": DEFAULT_SUGGESTIONS,
     },
     {
         "id": "hello",
         "phrases": ["hello", "hi", "hey", "good morning", "good evening", "assalam", "salam", "salaam"],
         "answer": (
-            "Hello! 👋 I'm the **IBDMS assistant**. I can help you request blood, become a "
+            "Hello, I'm the **IBDMS Assistant**. I can help you request blood, become a "
             "donor, understand matching and privacy, or check your own request and donation status.\n\n"
-            "What would you like to know?"
+            "How can I help you today?"
         ),
         "suggestions": DEFAULT_SUGGESTIONS,
     },
@@ -623,14 +625,14 @@ def _personal_answer(intent: str, db: Session, user_id: int) -> dict:
                    f"**{cd['eligible_date']}**.")
         elif donor.last_donation_date:
             msg = (f"Your last donation was on {donor.last_donation_date.isoformat()}. "
-                   "Your 60-day rest is over — you can donate now.")
+                   "Your 56-day rest is over — you can donate now.")
         else:
             msg = "You have no recorded donation yet, so no rest period applies — you can donate now."
         msg += (f"\n\n• Availability: **{donor.availability_status}**"
                 f"\n• Total donations: **{int(donor.lifetime_donations or 0)}**")
         if donor.availability_status != "Active":
             msg += "\n\nTurn Availability to *Active* on the Alerts tab to receive requests."
-        return _result(msg, True, 1.0, ["What is the 60 day rule?", "Am I eligible to donate?"], "personal")
+        return _result(msg, True, 1.0, ["What is the 56 day rule?", "Am I eligible to donate?"], "personal")
 
     if intent == "history":
         donor = db.query(DonorProfile).filter(DonorProfile.user_id == user_id).first()
@@ -641,8 +643,10 @@ def _personal_answer(intent: str, db: Session, user_id: int) -> dict:
         recipient = db.query(RecipientProfile).filter(RecipientProfile.user_id == user_id).first()
         received = requests = 0
         if recipient:
-            received = sum(u for (u,) in db.query(RecipientReceiptHistory.units)
-                           .filter(RecipientReceiptHistory.recipient_id == recipient.recipient_id).all())
+            # Same rule as My History: replacement donations are not blood received.
+            from routes.recipient_routes import recipient_history
+
+            received = recipient_history(db, {"user_id": user_id})["total_received"]
             requests = db.query(BloodRequest).filter(
                 BloodRequest.recipient_id == recipient.recipient_id).count()
         return _result(
@@ -665,7 +669,7 @@ def _personal_answer(intent: str, db: Session, user_id: int) -> dict:
                 "Open the **Alerts** tab to accept or decline before the timer runs out.",
                 True, 1.0, ["How long do I have to respond?"], "personal")
         return _result(
-            "No open invitations right now. You will be notified as soon as a compatible "
+            "No open invitations right now. You will be notified as soon as a "
             "request appears nearby — make sure you are **Active**.",
             True, 1.0, ["Why am I not getting requests?"], "personal")
 
@@ -695,7 +699,8 @@ def _compat_answer(query: str) -> Optional[dict]:
         donors = ", ".join(compatible_donor_groups(bg))
         return _result(
             f"A **{bg}** patient can receive blood from: **{donors}**.\n\n"
-            "IBDMS only invites donors from these groups.",
+            "Other groups can still help as replacement donors at a blood bank, "
+            "but their blood is not given to this patient.",
             True, 1.0, ["How does donor matching work?", "How do I request blood?"], "project")
     if re.search(r"(who can i (donate|give)|i am|i'm|my blood|can .* donate to)", q):
         recipients = [g for g in ("A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-")
@@ -709,43 +714,201 @@ def _compat_answer(query: str) -> Optional[dict]:
 # ── Public API ───────────────────────────────────────────────────────────────
 
 def _result(response: str, in_scope: bool, confidence: float,
-            suggestions: list[str], source: str) -> dict:
+            suggestions: list[str], source: str,
+            topic: Optional[str] = None, kind: Optional[str] = None) -> dict:
     return {
         "response": response,
         "in_scope": in_scope,
         "confidence": round(float(confidence), 4),
         "suggestions": suggestions,
         "source": source,
+        # Set only by real questions; short replies leave the topic unchanged.
+        "topic": topic,
+        "kind": kind,
     }
 
 
-_RAG_FOLLOWUPS = ["Am I eligible to donate?", "How do I become a donor?", "What is the 60 day rule?"]
+_RAG_FOLLOWUPS = ["Explain more", "Am I eligible to donate?", "How do I become a donor?"]
 
 
-def answer(
+def _small_talk(response: str, suggestions: list[str]) -> dict:
+    return _result(response, True, 1.0, suggestions, "smalltalk")
+
+
+def _health_answer(retrieval_query: str, question: str, hits: list,
+                   history: Optional[list[dict]], context: dict) -> dict:
+    rag = rag_engine.generate_answer(
+        retrieval_query, hits, history, GROQ_API_KEY,
+        question=question, name=context.get("name"), summary=context.get("summary"),
+        language=context.get("language"),
+    )
+    return _result(rag["response"], True, rag["confidence"], _RAG_FOLLOWUPS,
+                   rag["source"], retrieval_query, "health")
+
+
+def _is_repeat(reply: str, previous: Optional[str]) -> bool:
+    if not previous:
+        return False
+    return SequenceMatcher(None, reply, previous, autojunk=False).ratio() > 0.8
+
+
+def _say(context: dict, english: list[str], urdu: str,
+         suggestions: list[str], source: str) -> dict:
+    """A fixed reply, in the user's language, worded unlike the last one."""
+    options = [urdu] + english if context.get("language") else english
+    text = next(
+        (o for o in options if not _is_repeat(o, context.get("last_reply"))),
+        options[0])
+    return _result(text, True, 1.0, suggestions, source)
+
+
+def _go_deeper(message: str, topic: str, kind: str,
+               history: Optional[list[dict]], context: dict) -> dict:
+    """Expand on the previous question."""
+    if kind == "health":
+        hits = rag_engine.retrieve(topic, top_k=6)
+        if rag_engine.confidence_from_hits(topic, hits) > 0.0:
+            result = _health_answer(
+                topic,
+                f'Follow-up to my earlier question "{topic}": {message}. '
+                "Add detail you have not already given.",
+                hits, history, context)
+            if result["source"] != "rag_fallback":
+                return result
+            # No AI model: show the next reference passage not already given.
+            shown = " ".join(context.get("shown", []))
+            for chunk, _ in hits:
+                if chunk["content"] not in shown:
+                    return _result(
+                        f"### {chunk['title']}\n{chunk['content']}\n\n_Source: {chunk['source']}._",
+                        True, result["confidence"], _RAG_FOLLOWUPS, "rag_fallback", topic, kind)
+    # App help and account answers are fixed facts: never improvise beyond them.
+    return _small_talk(
+        "That covers what I have on that point. Which part would you like help with? "
+        "You can ask about it in your own words, or choose a topic below.",
+        DEFAULT_SUGGESTIONS)
+
+
+def _follow_offer(message: str, topic: str, offer: str,
+                  history: Optional[list[dict]], context: dict) -> Optional[dict]:
+    """"Yes" means: do what was just offered."""
+    retrieval_query = f"{topic} {offer}"[:500]
+    hits = rag_engine.retrieve(retrieval_query, top_k=6)
+    if rag_engine.confidence_from_hits(retrieval_query, hits) <= 0.0:
+        return None
+    result = _health_answer(
+        retrieval_query,
+        f'{message}. You offered: "{offer}" Do exactly that now, '
+        "without repeating what you already said.",
+        hits, history, context)
+    if result["source"] == "rag_fallback":
+        return None
+    return {**result, "topic": topic}
+
+
+def _short_reply(reply: str, message: str, history: Optional[list[dict]],
+                 context: dict) -> dict:
+    name = context.get("name")
+    comma_name = f", {name}" if name else ""
+    topic, kind = context.get("topic"), context.get("kind")
+    closed = context.get("closed", False)
+
+    # Once goodbye has been said, keep it to one line with no new offers.
+    if closed and reply in ("ack", "thanks", "no", "bye"):
+        return _say(context, ["Take care! 👋", "You're welcome. Goodbye for now."],
+                    "Apna khayal rakhiye! 👋", [], "farewell")
+    if reply in ("no", "bye") or (reply == "thanks" and topic):
+        return _say(
+            context,
+            [f"You're welcome{comma_name}. Thank you for supporting blood donation. "
+             "I'm here whenever you need me.",
+             f"Glad I could help{comma_name}. Take care."],
+            f"Koi baat nahi{comma_name}. Jab bhi zaroorat ho, main hazir hoon.",
+            [], "closing")
+
+    greeting = _say(
+        context,
+        [f"Hello{comma_name}. What would you like help with? I can explain blood "
+         "donation, check your request status or help you request blood.",
+         "Sure. Tell me what you'd like to know, or choose a topic below."],
+        f"Assalam o alaikum{comma_name}. Main aap ki kya madad karoon? Khoon ka "
+        "atiya, aap ki request ka status, ya khoon ki request?",
+        DEFAULT_SUGGESTIONS, "smalltalk")
+
+    if topic is None:
+        previous = context.get("previous_topic")
+        if previous and reply == "yes":
+            return _go_deeper(message, previous, context.get("previous_kind"), history, context)
+        if previous:
+            return _result(
+                f"Welcome back{comma_name}. Last time you asked: *{previous}*\n\n"
+                "Would you like to continue with that? Reply **yes**, or ask me something new.",
+                True, 1.0, ["Yes"] + DEFAULT_SUGGESTIONS[:2], "smalltalk",
+                previous, context.get("previous_kind"))
+        return greeting
+
+    if closed and reply == "yes":
+        return greeting
+    if reply == "ack":
+        return _say(
+            context,
+            [f"Glad to help{comma_name}. Shall I go into more detail, "
+             "or is there something else you'd like to ask?",
+             "Noted. Ask me anything else when you're ready."],
+            f"Theek hai{comma_name}. Mazeed tafseel chahiye ya koi aur sawal hai?",
+            ["Explain more"] + DEFAULT_SUGGESTIONS[:3], "smalltalk")
+    if reply == "yes" and kind == "health" and context.get("offer"):
+        result = _follow_offer(message, topic, context["offer"], history, context)
+        if result:
+            return result
+    return _go_deeper(message, topic, kind, history, context)
+
+
+def _context_from_history(history: Optional[list[dict]]) -> dict:
+    """Visitors have no saved memory: take the topic from what they sent."""
+    for turn in reversed(history or []):
+        text = str(turn.get("content", "")).strip()
+        if turn.get("role") == "user" and text and not chat_followups.classify(text):
+            return {"topic": text[:500], "kind": "health"}
+    return {}
+
+
+def _route(
     query: str,
     db: Optional[Session] = None,
     user_id: Optional[int] = None,
     history: Optional[list[dict]] = None,
+    context: Optional[dict] = None,
 ) -> dict:
-    """Main entry point used by the chatbot routes."""
     query = (query or "").strip()
     if not query:
         return _result("Please type a question and I'll help.", True, 0.0, DEFAULT_SUGGESTIONS, "fallback")
     if len(query) > 500:
         query = query[:500]
+    if context is None:
+        context = _context_from_history(history)
+    topic, kind = context.get("topic"), context.get("kind")
+
+    # 0 — Short replies are answered from the conversation, not searched for.
+    reply = chat_followups.classify(query)
+    if reply:
+        return _short_reply(reply, query, history, context)
 
     # 1 — Personal, account-aware answers.
     intent = _detect_personal(query)
     if intent:
         if db is None or user_id is None:
             return _login_required()
-        return _personal_answer(intent, db, user_id)
+        return {**_personal_answer(intent, db, user_id), "topic": query, "kind": "personal"}
 
-    # 2 — Dynamic blood-group compatibility.
-    compat = _compat_answer(query)
+    # 2 — Dynamic blood-group compatibility ("what about B-?" reuses the question).
+    compat_query = query
+    group = _extract_blood_group(query)
+    if group and topic and chat_followups.refers_back(query) and _extract_blood_group(topic):
+        compat_query = _BG_RE.sub(group, topic, count=1)
+    compat = _compat_answer(compat_query)
     if compat:
-        return compat
+        return {**compat, "topic": compat_query, "kind": "project"}
 
     # 3 — Medical emergencies always win and never go through the LLM.
     emergency_reply = rag_engine.check_emergency(query)
@@ -757,18 +920,95 @@ def answer(
     # against the project-KB score before deciding which path wins, and only
     # pay for an LLM call when the health path actually wins.
     qn = _normalize(query)
-    topic, p_score = _score_project(qn)
-    hits = rag_engine.retrieve(query)
-    h_conf = rag_engine.confidence_from_hits(query, hits)
+    entry, p_score = _score_project(qn)
 
-    if topic and (p_score >= 2.0 or (p_score >= 1.0 and h_conf < 0.3)):
-        return _result(topic["answer"], True, min(1.0, p_score / 3), topic["suggestions"], "project")
+    # "What causes it?" only makes sense together with the previous question.
+    retrieval_query = query
+    if topic and kind == "health" and chat_followups.refers_back(query) and p_score < 2.0:
+        retrieval_query = f"{topic} {query}"[:500]
+        entry = None
+    hits = rag_engine.retrieve(retrieval_query)
+    h_conf = rag_engine.confidence_from_hits(retrieval_query, hits)
+
+    def project() -> dict:
+        response = entry["answer"]
+        name = context.get("name")
+        if name and entry["id"] == "hello":
+            response = response.replace("Hello,", f"Hello {name},", 1)
+        # Greetings and thanks are not something to "explain more" about.
+        real = entry["id"] not in ("hello", "thanks")
+        return _result(response, True, min(1.0, p_score / 3), entry["suggestions"], "project",
+                       query if real else None, "project" if real else None)
+
+    if entry and (p_score >= 2.0 or (p_score >= 1.0 and h_conf < 0.3)):
+        return project()
 
     if h_conf > 0.0:
-        rag_result = rag_engine.generate_answer(query, hits, history, GROQ_API_KEY)
-        return _result(rag_result["response"], True, rag_result["confidence"], _RAG_FOLLOWUPS, rag_result["source"])
+        question = query
+        if retrieval_query != query:
+            question = f'Follow-up to my earlier question "{topic}": {query}'
+        return _health_answer(retrieval_query, question, hits, history, context)
 
-    if topic:
-        return _result(topic["answer"], True, min(1.0, p_score / 3), topic["suggestions"], "project")
+    if entry:
+        return project()
+
+    # Without the embedding model, answer health questions from the built-in topics.
+    if not rag_engine.is_enabled():
+        basic = process_chat_message(retrieval_query)
+        if basic["in_scope"] and basic["confidence"] >= 0.03:
+            return _result(basic["response"], True, basic["confidence"], _RAG_FOLLOWUPS,
+                           "health", retrieval_query, "health")
 
     return _result(OUT_OF_SCOPE_REPLY, False, 0.0, DEFAULT_SUGGESTIONS, "fallback")
+
+
+def answer(
+    query: str,
+    db: Optional[Session] = None,
+    user_id: Optional[int] = None,
+    history: Optional[list[dict]] = None,
+    context: Optional[dict] = None,
+) -> dict:
+    """Main entry point used by the chatbot routes."""
+    query = (query or "").strip()[:500]
+    context = dict(context if context is not None else _context_from_history(history))
+
+    routed = query
+    if chat_followups.is_roman_urdu(query):
+        context["language"] = "Roman Urdu"
+        if not chat_followups.classify(query):
+            routed = rag_engine.to_english(query, GROQ_API_KEY) or query
+
+    result = _route(routed, db, user_id, history, context)
+
+    # Never send the same reply twice in a row. Account answers are live facts
+    # and the emergency warning must always be shown, so both are left alone.
+    # Only AI wording is compared loosely: fixed answers such as "A+ receives
+    # from..." and "B- receives from..." look alike but say different things.
+    if result["source"] in ("personal", "emergency"):
+        return result
+    if result["source"] == "rag_llm":
+        if not _is_repeat(result["response"], context.get("last_reply")):
+            return result
+    elif result["response"] != context.get("last_reply"):
+        return result
+
+    if result["source"] == "rag_llm":
+        topic = result["topic"]
+        retry = _health_answer(
+            topic,
+            f"{routed}\nDo not repeat your previous answer: explain it "
+            "differently or go deeper.",
+            rag_engine.retrieve(topic, top_k=6), history, context)
+        if retry["source"] == "rag_llm" and not _is_repeat(
+                retry["response"], context.get("last_reply")):
+            return retry
+
+    clarify = _say(
+        context,
+        ["I covered that just above. Which part is unclear, or what would you "
+         "like me to focus on?",
+         "Could you tell me what you'd like to know that I haven't covered yet?"],
+        "Yeh main ne abhi bataya tha. Kaunsa hissa wazeh nahi hua?",
+        result["suggestions"], "smalltalk")
+    return {**clarify, "topic": result.get("topic"), "kind": result.get("kind")}

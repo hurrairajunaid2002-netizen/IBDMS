@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from config.database import get_db
+from controllers.blood_compatibility import is_donor_compatible
 from controllers.recipient_service import get_or_create_recipient
 from middleware.auth_guard import get_current_user
 from models.history import RecipientReceiptHistory
@@ -22,7 +23,11 @@ def recipient_history(
     db.commit()
 
     received = (
-        db.query(RecipientReceiptHistory, User)
+        db.query(RecipientReceiptHistory, User, BloodRequest.blood_group_needed)
+        .outerjoin(
+            BloodRequest,
+            RecipientReceiptHistory.request_id == BloodRequest.request_id,
+        )
         .outerjoin(
             DonorMatchResponse,
             RecipientReceiptHistory.match_id == DonorMatchResponse.match_id,
@@ -41,8 +46,11 @@ def recipient_history(
         .order_by(BloodRequest.created_at.desc())
         .all()
     )
+    def exchange(user, needed) -> bool:
+        return bool(user and needed) and not is_donor_compatible(user.blood_group, needed)
+
     return {
-        "total_received": sum(r.units for r, _ in received),
+        "total_received": sum(r.units for r, u, g in received if not exchange(u, g)),
         "received": [
             {
                 "receipt_id": r.receipt_id,
@@ -50,8 +58,10 @@ def recipient_history(
                 "received_on": r.received_on.isoformat(),
                 "units": r.units,
                 "donor_name": u.full_name if u else None,
+                "donor_blood_group": u.blood_group if u else None,
+                "exchange": exchange(u, g),
             }
-            for r, u in received
+            for r, u, g in received
         ],
         "requests": [
             {

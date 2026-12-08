@@ -147,42 +147,23 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
         for (final alert in newAlerts) {
           final alertId = alert['alert_id']?.toString();
           if (alertId != null) _liveSync.markAlertSeen(alertId);
-          // New invitations and completed donations are announced app-wide
-          // by DonorAlertHost; the list here carries Accept / Decline.
-          if (alert['alert_type']?.toString() == 'donation_completed' ||
-              (alert['alert_type']?.toString() == 'donor_match' &&
-                  alert['status']?.toString() == 'FOUND')) {
-            continue;
-          }
+          // Invitations and completed donations are announced app-wide by
+          // DonorAlertHost, and an accepted request is shown on the Request
+          // screen. The list below refreshes for those, with no extra popup.
+          // Only a withdrawn donor warrants an interruption here.
+          if (alert['alert_type']?.toString() != 'donor_withdrawn') continue;
+
           await MatchFoundOverlay.notifyUser();
           if (!mounted) return;
-
-          if (alert['alert_type']?.toString() == 'donor_withdrawn') {
-            await showDialog<void>(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: Text(alert['title']?.toString() ?? 'Donor unavailable'),
-                content: Text(alert['message']?.toString() ?? ''),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    child: const Text('OK'),
-                  ),
-                ],
-              ),
-            );
-            continue;
-          }
-
           await showDialog<void>(
             context: context,
             builder: (ctx) => AlertDialog(
-              title: Text(alert['title']?.toString() ?? 'Urgent request nearby'),
+              title: Text(alert['title']?.toString() ?? 'Donor unavailable'),
               content: Text(alert['message']?.toString() ?? ''),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('View in list'),
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('OK'),
                 ),
               ],
             ),
@@ -1181,7 +1162,30 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     );
   }
 
+  /// The response buttons, with a notice for a donor of a different group.
   Widget _matchActions(
+      Map<String, dynamic> alert, BuildContext sheetCtx, int? secs) {
+    final buttons = _matchButtons(alert, sheetCtx, secs);
+    if (alert['can_donate'] != false) return buttons;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Your blood cannot be transfused to this '
+          '${alert['blood_group_needed'] ?? ''} patient. You can still help as '
+          'a replacement donor: the blood bank decides whether to accept your '
+          'donation and arranges compatible blood.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Colors.orange[800], fontSize: 12.5),
+        ),
+        const SizedBox(height: 10),
+        buttons,
+      ],
+    );
+  }
+
+  Widget _matchButtons(
       Map<String, dynamic> alert, BuildContext sheetCtx, int? secs) {
     final matchId = alert['match_id'] as int?;
     final matchStatus = alert['match_status']?.toString();
@@ -1323,6 +1327,8 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
                     onPressed: () => Navigator.pop(context)),
               ]),
               const SizedBox(height: 16),
+              _detailRow(Icons.water_drop_outlined, 'Blood Group Needed',
+                  alert['blood_group_needed']?.toString() ?? '?'),
               _detailRow(Icons.location_on_outlined, 'Location',
                   alert['location_hint']?.toString() ?? 'N/A'),
               _detailRow(Icons.straighten, 'Distance',

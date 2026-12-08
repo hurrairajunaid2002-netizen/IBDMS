@@ -300,7 +300,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final compact = authCompact(context);
     return AuthPage(
+      fitToScreen: true,
+      logo: Center(child: LoginLogo(height: compact ? 76 : 104)),
       // Long-press the logo (mobile only) for the hidden manual server-IP
       // fallback, used if auto-discovery can't find the backend.
       onLogoLongPress: kIsWeb ? null : _showManualIpSheet,
@@ -327,12 +330,12 @@ class _LoginScreenState extends State<LoginScreen> {
               onSwitch: () =>
                   Navigator.push(context, authRoute(const SignupScreen())),
             ),
-            const SizedBox(height: 20),
+            SizedBox(height: compact ? 12 : 20),
             const AuthHeading(
               title: 'Welcome back',
               subtitle: 'Sign in to request blood or respond as a donor.',
             ),
-            const SizedBox(height: 18),
+            SizedBox(height: compact ? 12 : 18),
 
             // Email
             TextFormField(
@@ -426,9 +429,9 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: TextStyle(
                           fontSize: 15.5, fontWeight: FontWeight.w700)),
             ),
-            const SizedBox(height: 18),
+            SizedBox(height: compact ? 10 : 18),
             const AuthDivider('or continue with'),
-            const SizedBox(height: 18),
+            SizedBox(height: compact ? 10 : 18),
 
             // Google Sign-In
             OutlinedButton(

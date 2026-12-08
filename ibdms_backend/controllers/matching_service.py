@@ -24,7 +24,7 @@ from controllers.matching_engine import (
     calculate_haversine_distance,
     process_matching_pipeline,
 )
-from controllers.blood_compatibility import is_donor_compatible, normalize_blood_group
+from controllers.blood_compatibility import is_donor_compatible
 from models.match import DonorMatchResponse
 from models.request import BloodRequest
 from models.user import User
@@ -33,7 +33,9 @@ from schemas.match_schema import (
     DiscoveryDonorDTO,
     DiscoveryRequestDTO,
     MatchOverviewDTO,
+    TrustDTO,
 )
+from controllers.trust_service import trust_for_donor, trust_from_count
 
 # ── Radius policy (5 km start, +5 km every 2 min, max 50 km) ─────────────────
 INITIAL_RADIUS_KM: float = 5.0
@@ -149,7 +151,11 @@ def push_found_ws_events(
     newly_found: List[DonorMatchResponse],
     donor_lookup: dict,
 ) -> None:
-    """Instant WebSocket push the moment FOUND rows are flushed."""
+    """
+    Instant WebSocket alert to each invited DONOR the moment FOUND rows are
+    flushed. The recipient gets nothing here: an alert is not a found donor.
+    They are pushed `match_accepted` only when a donor accepts.
+    """
     if not newly_found:
         return
     from controllers.ws_hub import hub
@@ -159,15 +165,6 @@ def push_found_ws_events(
         dto = to_discovery_donor(donor_data, match)
         payload = dto.model_dump() if hasattr(dto, "model_dump") else dto.dict()
         hub.enqueue(
-            request.recipient_user_id,
-            {
-                "type": "match_found",
-                "status": "FOUND",
-                "request_id": request.request_id,
-                "match_data": payload,
-            },
-        )
-        hub.enqueue(
             match.donor_user_id,
             {
                 "type": "donor_match",
@@ -175,6 +172,9 @@ def push_found_ws_events(
                 "request_id": request.request_id,
                 "match_id": match.match_id,
                 "blood_group": request.blood_group_needed,
+                "can_donate": is_donor_compatible(
+                    donor_data.get("blood_group"), request.blood_group_needed
+                ),
                 "distance_km": float(match.distance_km),
                 "match_data": payload,
             },
@@ -268,6 +268,52 @@ def sync_match_records(
     return records, newly_found
 
 
+def is_exchange(db: Session, donor_user_id: int, req: BloodRequest) -> bool:
+    """
+    True when the donor's blood must not go to this patient. They may still help
+    as a replacement donor: the blood bank takes their donation and decides what,
+    if anything, it issues for the patient.
+    """
+    user = db.query(User).filter(User.user_id == donor_user_id).first()
+    return not is_donor_compatible(
+        user.blood_group if user else None, req.blood_group_needed
+    )
+
+
+def count_secured_matches(db: Session, request_id: int) -> int:
+    """
+    Units that count towards closing a request: compatible pledges, plus any
+    confirmed donation. An unconfirmed replacement offer never stops the search.
+    """
+    req = db.query(BloodRequest).filter(BloodRequest.request_id == request_id).first()
+    rows = (
+        db.query(DonorMatchResponse)
+        .filter(
+            DonorMatchResponse.request_id == request_id,
+            DonorMatchResponse.status.in_(("ACCEPTED", "COMPLETED")),
+        )
+        .all()
+    )
+    return sum(
+        1 for m in rows
+        if m.status == "COMPLETED" or not is_exchange(db, m.donor_user_id, req)
+    )
+
+
+def count_exchange_pledges(db: Session, request_id: int) -> int:
+    """Replacement offers accepted but not yet donated."""
+    req = db.query(BloodRequest).filter(BloodRequest.request_id == request_id).first()
+    rows = (
+        db.query(DonorMatchResponse)
+        .filter(
+            DonorMatchResponse.request_id == request_id,
+            DonorMatchResponse.status == "ACCEPTED",
+        )
+        .all()
+    )
+    return sum(1 for m in rows if is_exchange(db, m.donor_user_id, req))
+
+
 def count_accepted_matches(db: Session, request_id: int) -> int:
     return (
         db.query(DonorMatchResponse)
@@ -282,6 +328,7 @@ def count_accepted_matches(db: Session, request_id: int) -> int:
 def to_discovery_donor(
     donor: dict,
     match: Optional[DonorMatchResponse] = None,
+    trust: Optional[dict] = None,
 ) -> DiscoveryDonorDTO:
     status = match.status if match else donor.get("status", "FOUND")
     dist = float(donor.get("distance_km", match.distance_km if match else 0))
@@ -294,6 +341,7 @@ def to_discovery_donor(
         status=status,
         requires_decision=False,
         respond_seconds_left=respond_seconds_left(match),
+        trust=TrustDTO(**trust) if trust else None,
     )
 
 
@@ -301,6 +349,7 @@ def to_match_overview(
     match: DonorMatchResponse,
     request: BloodRequest,
     donor_name: str = "Donor",
+    trust: Optional[dict] = None,
 ) -> MatchOverviewDTO:
     dist = float(match.distance_km)
     return MatchOverviewDTO(
@@ -313,6 +362,7 @@ def to_match_overview(
         status=match.status,
         requires_decision=False,
         respond_seconds_left=respond_seconds_left(match),
+        trust=TrustDTO(**trust) if trust else None,
     )
 
 
@@ -375,6 +425,14 @@ def to_authorized_donor(
             else None
         ),
         donation_code=match.donation_code,
+        exchange=is_exchange(db, match.donor_user_id, request),
+        trust=TrustDTO(
+            **(
+                trust_for_donor(db, profile.donor_id)
+                if profile
+                else trust_from_count(0)
+            )
+        ),
     )
 
 
@@ -382,8 +440,10 @@ def build_discovery_request(
     req: BloodRequest,
     distance_km: float,
     match: Optional[DonorMatchResponse] = None,
+    can_donate: bool = True,
 ) -> DiscoveryRequestDTO:
     return DiscoveryRequestDTO(
+        can_donate=can_donate,
         request_id=req.request_id,
         blood_group_needed=req.blood_group_needed,
         units_required=req.units_required,
@@ -419,12 +479,6 @@ def find_nearby_requests_for_donor(
         lock_block_reason(donor_profile) or cooldown_block_reason(donor_profile)
     ):
         return []
-    donor_blood = (
-        normalize_blood_group(donor_profile.blood_group)
-        if donor_profile
-        else None
-    )
-
     min_lat, max_lat, min_lon, max_lon = bounding_box(
         donor_lat, donor_lon, radius_km
     )
@@ -456,10 +510,6 @@ def find_nearby_requests_for_donor(
         )
         if dist > min(radius_km, float(req.current_radius_km or INITIAL_RADIUS_KM)):
             continue
-        if donor_blood and not is_donor_compatible(
-            donor_blood, req.blood_group_needed
-        ):
-            continue
         match = (
             db.query(DonorMatchResponse)
             .filter(
@@ -468,7 +518,11 @@ def find_nearby_requests_for_donor(
             )
             .first()
         )
-        results.append(build_discovery_request(req, dist, match))
+        # Every blood group sees the request; only compatible donors may accept.
+        can_donate = donor_profile is None or is_donor_compatible(
+            donor_profile.blood_group, req.blood_group_needed
+        )
+        results.append(build_discovery_request(req, dist, match, can_donate))
 
     results.sort(key=lambda x: x.distance_km)
     return results

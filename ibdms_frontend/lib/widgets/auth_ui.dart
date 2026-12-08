@@ -14,6 +14,86 @@ const authFill = Color(0xFFF8FAFC);
 
 enum AuthMode { signIn, register }
 
+/// The IBDMS emblem shown on the login screens.
+class LoginLogo extends StatelessWidget {
+  const LoginLogo({super.key, required this.height});
+
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: height,
+      width: height,
+      // White tile: the red arc would vanish on the red backgrounds.
+      padding: EdgeInsets.all(height * 0.08),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(height * 0.22),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.22),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Image.asset(
+        'assets/images/login_logo.png',
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.medium,
+        semanticLabel: 'IBDMS logo',
+      ),
+    );
+  }
+}
+
+/// Short screens get tighter spacing so the login page needs less scaling.
+bool authCompact(BuildContext context) =>
+    MediaQuery.sizeOf(context).height < 860;
+
+/// Shows [child] whole on one screen, shrinking it if it is too tall.
+///
+/// It only scrolls while the keyboard is open, so the focused field and the
+/// button stay reachable. [keyboardInset] must be read above the Scaffold.
+class FitToScreen extends StatelessWidget {
+  const FitToScreen({
+    super.key,
+    required this.keyboardInset,
+    required this.padding,
+    required this.child,
+    this.maxWidth = 460,
+  });
+
+  final double keyboardInset;
+  final EdgeInsets padding;
+  final double maxWidth;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, box) {
+      // Height without the keyboard, so typing does not shrink the form.
+      final height = box.maxHeight + keyboardInset;
+      final width = math.min(box.maxWidth - padding.horizontal, maxWidth);
+      return SingleChildScrollView(
+        physics: const ClampingScrollPhysics(),
+        child: SizedBox(
+          width: box.maxWidth,
+          height: height,
+          child: Padding(
+            padding: padding,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: SizedBox(width: width, child: child),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+}
+
 /// Branded header over a single rounded container that holds the whole form.
 class AuthPage extends StatelessWidget {
   const AuthPage({
@@ -21,14 +101,55 @@ class AuthPage extends StatelessWidget {
     required this.child,
     this.below,
     this.onLogoLongPress,
+    this.logo,
+    this.fitToScreen = false,
   });
 
   final Widget child;
   final Widget? below;
   final VoidCallback? onLogoLongPress;
 
+  /// Replaces the default icon tile above the title.
+  final Widget? logo;
+
+  /// Fit the whole page on one screen instead of scrolling.
+  final bool fitToScreen;
+
   @override
   Widget build(BuildContext context) {
+    final compact = fitToScreen && authCompact(context);
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Brand(onLongPress: onLogoLongPress, logo: logo),
+        SizedBox(height: compact ? 14 : 22),
+        Container(
+          padding: compact
+              ? const EdgeInsets.fromLTRB(20, 14, 20, 16)
+              : const EdgeInsets.fromLTRB(20, 20, 20, 22),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(22),
+            boxShadow: [
+              BoxShadow(
+                color: authInk.withValues(alpha: 0.12),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+            ],
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Theme(data: authFormTheme(context), child: child),
+          ),
+        ),
+        if (below != null) ...[
+          SizedBox(height: compact ? 6 : 14),
+          below!,
+        ],
+      ],
+    );
     return Scaffold(
       backgroundColor: const Color(0xFFF1F5F9),
       body: Stack(
@@ -46,44 +167,22 @@ class AuthPage extends StatelessWidget {
             ),
           ),
           SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _Brand(onLongPress: onLogoLongPress),
-                      const SizedBox(height: 22),
-                      Container(
-                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 22),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(22),
-                          boxShadow: [
-                            BoxShadow(
-                              color: authInk.withValues(alpha: 0.12),
-                              blurRadius: 28,
-                              offset: const Offset(0, 12),
-                            ),
-                          ],
-                        ),
-                        child: Material(
-                          type: MaterialType.transparency,
-                          child: Theme(
-                              data: authFormTheme(context), child: child),
-                        ),
+            child: fitToScreen
+                ? FitToScreen(
+                    keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
+                    padding: EdgeInsets.symmetric(
+                        horizontal: 20, vertical: compact ? 10 : 20),
+                    child: content,
+                  )
+                : Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(20),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 460),
+                        child: content,
                       ),
-                      if (below != null) ...[
-                        const SizedBox(height: 14),
-                        below!,
-                      ],
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            ),
           ),
         ],
       ),
@@ -92,9 +191,10 @@ class AuthPage extends StatelessWidget {
 }
 
 class _Brand extends StatelessWidget {
-  const _Brand({this.onLongPress});
+  const _Brand({this.onLongPress, this.logo});
 
   final VoidCallback? onLongPress;
+  final Widget? logo;
 
   @override
   Widget build(BuildContext context) {
@@ -102,7 +202,7 @@ class _Brand extends StatelessWidget {
       children: [
         GestureDetector(
           onLongPress: onLongPress,
-          child: Container(
+          child: logo ?? Container(
             width: 68,
             height: 68,
             decoration: BoxDecoration(

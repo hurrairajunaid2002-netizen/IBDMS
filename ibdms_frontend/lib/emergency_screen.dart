@@ -487,13 +487,23 @@ class _EmergencyScreenState extends State<EmergencyScreen>
 
   Future<void> _cancelSearch() async {
     if (_activeRequestId == null) return;
+    var cancelled = false;
     try {
-      await http.post(
+      final res = await http.post(
         Uri.parse(
             '${ApiConfig.baseUrl}/api/requests/$_activeRequestId/cancel'),
         headers: {'Authorization': 'Bearer ${widget.token}'},
       ).timeout(const Duration(seconds: 8));
+      cancelled = res.statusCode == 200;
     } catch (_) {}
+    if (!cancelled) {
+      // Donors would still see the request, so do not claim it is gone.
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Could not cancel. Please try again.')));
+      }
+      return;
+    }
     _endSearch(fromBackend: false);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(

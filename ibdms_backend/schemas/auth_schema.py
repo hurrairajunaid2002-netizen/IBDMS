@@ -2,6 +2,8 @@ import re
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional
 
+from schemas.phone import require_mobile
+
 # RFC 5322 compliant email regex used across all registration flows.
 _EMAIL_RE = re.compile(
     r"^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$"
@@ -18,7 +20,7 @@ class UserRegisterSchema(BaseModel):
     full_name: str = Field(..., min_length=3, max_length=100)
     email: EmailStr
     password: str = Field(..., min_length=6)
-    phone_number: str = Field(..., min_length=7, max_length=20)
+    phone_number: str
     blood_group: str = Field(..., max_length=5, description="A+, A-, B+, B-, AB+, AB-, O+, O-")
     gender: str = Field(..., description="Male or Female")
 
@@ -46,10 +48,7 @@ class UserRegisterSchema(BaseModel):
     @field_validator("phone_number")
     @classmethod
     def validate_phone(cls, v: str) -> str:
-        digits = re.sub(r"[\s\-\+\(\)]", "", v)
-        if not digits.isdigit() or len(digits) < 7:
-            raise ValueError("Phone number must contain at least 7 digits.")
-        return v.strip()
+        return require_mobile(v)
 
     @field_validator("gender")
     @classmethod
@@ -73,11 +72,16 @@ class GoogleWebSignInSchema(BaseModel):
 
 class CompleteProfileSchema(BaseModel):
     """Sent after Google Sign-In when blood_group or phone_number is missing."""
-    phone_number: str = Field(..., min_length=7, max_length=20)
+    phone_number: str
     blood_group: str = Field(..., max_length=5)
     gender: Optional[str] = Field(None, description="Male or Female")
     weight_kg: float = Field(..., ge=25.0, le=250.0)
     dob: Optional[str] = None
+
+    @field_validator("phone_number")
+    @classmethod
+    def validate_phone(cls, v: str) -> str:
+        return require_mobile(v)
 
     @field_validator("blood_group")
     @classmethod

@@ -208,6 +208,32 @@ class ChatMemory(unittest.TestCase):
             self.assertIn("Request Blood", self.say(self.ali, "khoon dene wala dhoondo")["reply"])
             self.assertIn("not enrolled", self.say(self.ali, "am i allowed to give again")["reply"])
 
+    def test_donate_again_and_trust_factor_use_the_account(self):
+        with mock.patch.object(assistant.rag_engine, "interpret") as interpret:
+            for text in ("when am i allowed to donate again", "when can i donate"):
+                self.assertIn("not enrolled", self.say(self.ali, text)["reply"], text)
+            self.assertIn("no Trust Factor yet", self.say(self.ali, "what is my trust factor")["reply"])
+        interpret.assert_not_called()
+        self.assertIn("20%", self.say(self.sara, "how is the trust factor calculated")["reply"])
+
+    def test_ai_cannot_dismiss_what_the_knowledge_base_covers(self):
+        for label in ("UNCLEAR", "UNRELATED", "APP: about"):
+            def model(key, messages, name, label=label):
+                if "work out what a user means" in messages[0]["content"]:
+                    return label
+                return "SBTA is the Sindh Blood Transfusion Authority."
+
+            assistant.GROQ_API_KEY = "test"
+            with mock.patch.object(assistant.rag_engine, "_call_groq", model):
+                chat_new(self.db, {"user_id": self.ali})
+                self.assertIn("Sindh Blood", self.say(self.ali, "what is sbta ?")["reply"], label)
+
+    def test_organisation_names(self):
+        for text, expected in (("who is WHO", "World Health"), ("aabb", "AABB"), ("WHO", "World Health")):
+            chat_new(self.db, {"user_id": self.ali})
+            self.assertIn(expected, self.say(self.ali, text)["reply"], text)
+        self.assertNotIn("World Health", self.say(self.sara, "who")["reply"])
+
     def test_visitors_are_not_saved(self):
         self.say(None, "What is blood?")
         self.assertEqual(self.db.query(ChatMessage).count(), 0)

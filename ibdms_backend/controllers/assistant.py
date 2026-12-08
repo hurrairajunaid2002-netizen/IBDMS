@@ -463,6 +463,19 @@ _PROJECT_KB: list[dict] = [
         "suggestions": ["How do I request blood?", "No donors were found"],
     },
     {
+        "id": "trust_factor",
+        "phrases": ["trust factor", "trust score", "donor level", "trusted donor", "trust percentage"],
+        "answer": (
+            "**Trust Factor**\n\n"
+            "It shows a donor's proven donation record.\n\n"
+            "• Each donation verified with the recipient's **6-digit code** adds **20%**.\n"
+            "• **5 or more** verified donations give **100%**.\n"
+            "• Levels: New, Verified (1), Established (3), Trusted (5).\n\n"
+            "It does not affect eligibility, who is alerted or matching order."
+        ),
+        "suggestions": ["What is my trust factor?", "How do I become a donor?"],
+    },
+    {
         "id": "thanks",
         "phrases": ["thanks", "thank you", "thx", "great", "awesome", "perfect", "ok thanks"],
         "answer": "You're very welcome. If there is anything else about blood donation or IBDMS, I'm here to help.",
@@ -528,8 +541,11 @@ _PERSONAL_PATTERNS = {
         r"(my (blood )?request|request status\b|status of (my )?request|where is my request|"
         r"any donor (found|accepted)|did (anyone|any donor|someone) accept|has anyone accepted|"
         r"how is my request|my search)"),
+    "trust": re.compile(r"(my (donor )?(trust|level)\b)"),
     "donor_status": re.compile(
-        r"(when can i (donate|give blood) again|can i donate (now|today)|am i eligible( now| today)?$|"
+        r"(when (can|may|could) i (next )?(donate|give blood)( blood)?( again| next)?$|"
+        r"when am i (allowed|able|eligible) to (donate|give blood)|"
+        r"when can i (donate|give blood) again|can i donate (now|today)|am i eligible( now| today)?$|"
         r"my cooldown|my rest period|my last donation|my availability|am i (active|available|locked)|"
         r"am i in cooldown|next time i can donate)"),
     "history": re.compile(
@@ -552,7 +568,7 @@ def _detect_personal(query: str) -> Optional[str]:
     for intent, pattern in _PERSONAL_PATTERNS.items():
         if pattern.search(q):
             # "How do I see my history?" is a help question, not an account lookup.
-            if howto and intent in ("history", "request_status", "profile", "invitations"):
+            if howto and intent in ("history", "request_status", "profile", "invitations", "trust"):
                 continue
             return intent
     return None
@@ -621,6 +637,28 @@ def _personal_answer(intent: str, db: Session, user_id: int) -> dict:
             lines.append("\nNobody accepted within 50 km. You can start a new request.")
         return _result("\n".join(lines), True, 1.0,
                        ["What do the request statuses mean?", "How do I cancel a request?"], "personal")
+
+    if intent == "trust":
+        from controllers.trust_service import trust_for_donor
+
+        donor = db.query(DonorProfile).filter(DonorProfile.user_id == user_id).first()
+        if not donor:
+            return _result(
+                "You have no Trust Factor yet, because you are not enrolled as a donor. "
+                "Open the **Alerts** tab and tap **Become a Volunteer Donor** to join.",
+                True, 1.0, ["How do I become a donor?"], "personal")
+        trust = trust_for_donor(db, donor.donor_id)
+        count = trust["verified_donations"]
+        lines = [
+            f"**Your Trust Factor: {trust['score']}%** ({trust['level']})\n",
+            f"• Verified donations: **{count}**",
+            "• Each code-verified donation adds 20%, up to 100%.",
+        ]
+        if trust["next_level"]:
+            lines.append(f"• {trust['donations_to_next']} more to reach **{trust['next_level']}**.")
+        lines.append("\nIt shows your donation record only, not medical eligibility.")
+        return _result("\n".join(lines), True, 1.0,
+                       ["How is the Trust Factor calculated?", "When can I donate again?"], "personal")
 
     if intent == "donor_status":
         donor = db.query(DonorProfile).filter(DonorProfile.user_id == user_id).first()
@@ -919,13 +957,48 @@ def _is_certain(query: str) -> bool:
         query in suggested
         or chat_followups.classify(query) or chat_followups.about_assistant(query)
         or _detect_personal(query) or rag_engine.check_emergency(query)
-        or _compat_answer(query)
+        or _compat_answer(query) or _organisation(query)
     )
 
 
 def _topic_list() -> str:
     return "\n".join(f"{t['id']}: {', '.join(t['phrases'][:7])}" for t in _PROJECT_KB
                      if t["id"] not in ("hello", "thanks"))
+
+
+# Organisations named in the knowledge sources but not described in them.
+_ORGANISATIONS = {
+    "who": "**WHO** is the World Health Organization, the United Nations agency for "
+           "public health. It publishes international guidance on safe blood donation.",
+    "aabb": "**AABB** (Association for the Advancement of Blood & Biotherapies) is an "
+            "international organisation that sets standards for blood banks and transfusion.",
+}
+
+
+def _organisation(message: str) -> Optional[dict]:
+    """"aabb", "what is WHO": a fixed description, since the passages only cite them."""
+    found = re.match(r"^\W*(?:(?:what|who) (?:is|are) (?:the )?)?(who|aabb)\W*$", message, re.IGNORECASE)
+    if not found or message.strip(" ?").lower() == "who":
+        # A bare lower-case "who" is a question word, not the organisation.
+        if message.strip(" ?") != "WHO":
+            return None
+    name = found.group(1).lower() if found else "who"
+    return _result(_ORGANISATIONS[name], True, 1.0, _RAG_FOLLOWUPS, "project", message, "health")
+
+
+def _explain(message: str, question: str) -> str:
+    """A bare term ("platelets") is a request to explain it."""
+    if len(message.split()) <= 3:
+        return f'The user typed "{message}". Explain what it is, directly, in a few sentences.'
+    return question
+
+
+def _from_knowledge(message: str, history, context) -> Optional[dict]:
+    """An answer when the message names something the knowledge base covers."""
+    hits = rag_engine.retrieve(message)
+    if rag_engine.confidence_from_hits(message, hits) <= 0.0:
+        return None
+    return _health_answer(message, _explain(message, message), hits, history, context)
 
 
 def _by_meaning(meaning: str, message: str, db, user_id, history, context) -> Optional[dict]:
@@ -945,6 +1018,14 @@ def _by_meaning(meaning: str, message: str, db, user_id, history, context) -> Op
         if _score_project(_normalize(message))[1] and _score_project(_normalize(message))[0]["id"] == "hello":
             return None
         return _about_me("who", context)
+    # The model does not know every term (SBTA, for one), so the knowledge base
+    # is checked before a message is dismissed or taken to be about the app.
+    if label in ("UNCLEAR", "UNRELATED") or (label == "APP" and detail.lower() == "about"
+                                             and "ibdms" not in message.lower()
+                                             and " app" not in message.lower()):
+        found = _from_knowledge(message, history, context)
+        if found:
+            return found
     if label == "UNCLEAR":
         return _unclear(context)
     if label == "UNRELATED":
@@ -961,7 +1042,7 @@ def _by_meaning(meaning: str, message: str, db, user_id, history, context) -> Op
     if label == "HEALTH" and detail:
         hits = rag_engine.retrieve(detail)
         if rag_engine.confidence_from_hits(detail, hits) > 0.0:
-            return _health_answer(detail, detail, hits, history, context)
+            return _health_answer(detail, _explain(message, detail), hits, history, context)
     return None
 
 
@@ -989,6 +1070,10 @@ def _route(
     if context is None:
         context = _context_from_history(history)
     topic, kind = context.get("topic"), context.get("kind")
+
+    organisation = _organisation(query)
+    if organisation:
+        return organisation
 
     about = chat_followups.about_assistant(query)
     if about:

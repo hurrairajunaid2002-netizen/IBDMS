@@ -374,7 +374,12 @@ def cancel_blood_request(
             status_code=404,
             detail="Request not found or you do not own this request.",
         )
-    if req.status != "Pending":
+    # A donor may have accepted already; cancelling is still allowed until the
+    # donation has actually happened.
+    matches = db.query(DonorMatchResponse).filter(
+        DonorMatchResponse.request_id == request_id).all()
+    donated = any(m.status == "COMPLETED" for m in matches)
+    if req.status != "Pending" and not (req.status == "Fulfilled" and not donated):
         raise HTTPException(
             status_code=400,
             detail=f"Cannot cancel a request with status '{req.status}'.",
@@ -382,6 +387,11 @@ def cancel_blood_request(
 
     req.status = "Cancelled"
     req.closed_at = datetime.utcnow()
+    for match in matches:
+        if match.status in ("FOUND", "ACCEPTED"):
+            match.status = "EXPIRED"
+            match.expires_at = None
+            match.updated_at = datetime.utcnow()
     db.commit()
     return {"message": "Request cancelled.", "request_id": request_id}
 

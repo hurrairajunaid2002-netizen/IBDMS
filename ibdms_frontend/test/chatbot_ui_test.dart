@@ -28,6 +28,6 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(tester.takeException(), isNull);
     expect(find.byTooltip('New chat'), findsOneWidget);
-    expect(find.byTooltip('Delete chat history'), findsOneWidget);
+    expect(find.byTooltip('Delete chat'), findsOneWidget);
   });
 }

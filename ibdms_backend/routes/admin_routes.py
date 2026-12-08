@@ -17,6 +17,7 @@ from middleware.auth_guard import RoleChecker
 from models.user import User
 from models.donor import DonorProfile
 from models.request import BloodRequest
+from schemas.phone import require_mobile
 
 router = APIRouter(prefix="/api/admin", tags=["Administrator Management Panel"])
 
@@ -432,7 +433,12 @@ def override_user(
     if payload.full_name:
         user.full_name = payload.full_name.strip()
     if payload.phone_number is not None:
-        user.phone_number = payload.phone_number.strip()
+        try:
+            user.phone_number = require_mobile(payload.phone_number)
+        except ValueError as exc:
+            # The edit form sends the saved number back even when it is unchanged.
+            if payload.phone_number.strip() != (user.phone_number or ""):
+                raise HTTPException(status_code=400, detail=str(exc))
 
     donor = db.query(DonorProfile).filter(DonorProfile.user_id == user_id).first()
 

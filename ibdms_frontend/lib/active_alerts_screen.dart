@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
@@ -103,6 +104,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   }
 
   Future<void> _bootstrap() async {
+    await _askForLocation();
     await Future.wait([_getPosition(), _checkDonorProfile(), _checkCooldown()]);
     await _syncDonorLocation();
     await _loadAlerts();
@@ -143,6 +145,16 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
 
+      // A request that was cancelled or filled brings no new alert, it just
+      // drops out of the feed: reload the list when that happens.
+      final open = (data['alerts'] as List? ?? [])
+          .where((e) => (e as Map)['alert_type'] == 'donor_match')
+          .map((e) => '${(e as Map)['match_id']}:${e['status']}')
+          .join(',');
+      final changed = _openInvites != null && open != _openInvites;
+      _openInvites = open;
+      if (changed && newAlerts.isEmpty && mounted) await _loadAlerts();
+
       if (newAlerts.isNotEmpty && mounted) {
         for (final alert in newAlerts) {
           final alertId = alert['alert_id']?.toString();
@@ -175,6 +187,8 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     } catch (_) {}
   }
 
+  String? _openInvites; // donor invitations in the last feed
+
   /// Push live GPS to donor_profiles — matching reads DB coords, not phone cache.
   Future<void> _syncDonorLocation() async {
     if (!_hasDonorProfile || !_available) return;
@@ -198,7 +212,20 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     } catch (_) {}
   }
 
-  // ── GPS (passive — no requestPermission) ─────────────────────────────────
+  // ── GPS ───────────────────────────────────────────────────────────────────
+
+  /// Without a real position a donor is never matched, so ask for it once.
+  Future<void> _askForLocation() async {
+    try {
+      if (await Geolocator.checkPermission() == LocationPermission.denied) {
+        await Geolocator.requestPermission();
+      }
+    } catch (_) {}
+  }
+
+  Future<Position> _fix(LocationAccuracy accuracy) =>
+      Geolocator.getCurrentPosition(desiredAccuracy: accuracy)
+          .timeout(const Duration(seconds: 8));
 
   Future<void> _getPosition() async {
     try {
@@ -210,13 +237,18 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
       // Seed instantly from the last cached fix so the UI isn't blank, but
       // ALWAYS refine to a fresh reading. A cached fix can be far out of date,
       // which is what made the donor's location and distance look stale.
-      final last = await Geolocator.getLastKnownPosition();
-      if (last != null) _position = last;
-      _position = await Geolocator.getCurrentPosition(
-              desiredAccuracy: LocationAccuracy.high)
-          .timeout(const Duration(seconds: 8));
+      // Not available in a browser, where asking for it throws.
+      if (!kIsWeb) {
+        final last = await Geolocator.getLastKnownPosition();
+        if (last != null) _position = last;
+      }
+      _position = await _fix(LocationAccuracy.high);
     } catch (_) {
-      // Keep the last-known seed if the fresh fix throws or times out.
+      // Indoors a GPS fix can take too long: Wi-Fi and mobile network are
+      // enough for matching. Any last-known position is kept if this fails too.
+      try {
+        _position = await _fix(LocationAccuracy.medium);
+      } catch (_) {}
     }
   }
 
@@ -281,8 +313,20 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   Future<void> _submitEnrolment(Map<String, dynamic> payload) async {
     if (_enrolling) return;
     setState(() => _enrolling = true);
-    final lat = _position?.latitude ?? 24.8607;
-    final lon = _position?.longitude ?? 67.0011;
+    if (_position == null) {
+      await _askForLocation();
+      await _getPosition();
+    }
+    if (!mounted) return;
+    // A made-up position would hide every nearby request from this donor.
+    if (_position == null) {
+      setState(() => _enrolling = false);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Turn on location and allow access, then try again.')));
+      return;
+    }
+    final lat = _position!.latitude;
+    final lon = _position!.longitude;
     try {
       final res = await http
           .post(
@@ -729,8 +773,8 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
                           fontWeight: FontWeight.w600),
                     ),
                   ]),
-                  if (_position != null)
-                    Text('GPS Active',
+                  if (_available || _position != null)
+                    Text(_position != null ? 'GPS Active' : 'Location off: no alerts',
                         style: TextStyle(
                             color: Colors.white.withAlpha(200),
                             fontSize: 11)),
@@ -969,7 +1013,9 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
                           var label = alertStatus == 'Pending'
                               ? 'Awaiting response'
                               : alertStatus;
-                          if (matchStatus == 'EXPIRED' ||
+                          if (matchStatus == 'ACCEPTED') {
+                            label = 'You accepted';
+                          } else if (matchStatus == 'EXPIRED' ||
                               (matchStatus == 'FOUND' && secondsLeft == 0)) {
                             label = 'Invitation expired';
                           } else if (matchStatus == 'FOUND' &&

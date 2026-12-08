@@ -148,14 +148,38 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     }
   }
 
+  /// Asks first, unless there is nothing on screen to lose.
+  Future<void> _confirmNewChat() async {
+    if (_messages.length <= 1 && !_assessmentActive) {
+      _resetConversation();
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Start a new chat?'),
+        content: const Text(
+            'This chat will be closed. You cannot open it again.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('New chat')),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) _resetConversation();
+  }
+
   Future<void> _deleteHistory() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete chat history?'),
+        title: const Text('Delete chat?'),
         content: const Text(
-            'This permanently removes your saved chats with the assistant. '
-            'Your donation and request records are not affected.'),
+            'This chat will be deleted forever.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -172,8 +196,8 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     if (ok) _resetConversation();
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(ok
-            ? 'Chat history deleted.'
-            : 'Could not delete the history. Please try again.')));
+            ? 'Chat deleted.'
+            : 'Could not delete the chat. Please try again.')));
   }
 
   // ── Message helpers ───────────────────────────────────────────────────────
@@ -574,10 +598,10 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
         IconButton(
           tooltip: 'New chat',
           icon: const Icon(Icons.add_comment_outlined, color: Colors.white),
-          onPressed: _resetConversation,
+          onPressed: _confirmNewChat,
         ),
         IconButton(
-          tooltip: 'Delete chat history',
+          tooltip: 'Delete chat',
           icon: const Icon(Icons.delete_outline, color: Colors.white),
           onPressed: _deleteHistory,
         ),

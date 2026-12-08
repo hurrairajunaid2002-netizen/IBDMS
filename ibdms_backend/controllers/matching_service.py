@@ -457,6 +457,42 @@ def build_discovery_request(
     )
 
 
+# A donor who opens the list just too late is shown, for this long, that the
+# invitation ended instead of an empty screen.
+CLOSED_INVITE_MINUTES: int = 2
+
+
+def _own_invitations(db: Session, donor_user_id: int) -> List[tuple]:
+    """(match, request) pairs this donor was invited to and should still see."""
+    now = datetime.utcnow()
+    rows = (
+        db.query(DonorMatchResponse, BloodRequest)
+        .join(BloodRequest, DonorMatchResponse.request_id == BloodRequest.request_id)
+        .filter(
+            DonorMatchResponse.donor_user_id == donor_user_id,
+            BloodRequest.recipient_user_id != donor_user_id,
+            DonorMatchResponse.status.in_(("FOUND", "ACCEPTED", "EXPIRED")),
+        )
+        .order_by(DonorMatchResponse.match_id.desc())
+        .limit(50)
+        .all()
+    )
+    recent = now - timedelta(minutes=CLOSED_INVITE_MINUTES)
+    keep = []
+    for match, req in rows:
+        if match.status == "FOUND":
+            live = req.status == "Pending" and (match.expires_at is None or match.expires_at > now)
+        elif match.status == "ACCEPTED":
+            live = req.status in ("Pending", "Fulfilled")
+        elif req.status == "Cancelled":
+            live = False  # the patient called it off: remove it at once
+        else:
+            live = bool(match.updated_at) and recent <= match.updated_at <= now + timedelta(minutes=1)
+        if live:
+            keep.append((match, req))
+    return keep
+
+
 def find_nearby_requests_for_donor(
     db: Session,
     donor_lat: float,
@@ -464,7 +500,10 @@ def find_nearby_requests_for_donor(
     donor_user_id: int,
     radius_km: float = MAX_RADIUS_KM,
 ) -> List[DiscoveryRequestDTO]:
-    """Pending requests within radius — never includes the donor's own requests."""
+    """
+    The donor's invitations, wherever the phone says it is now, then other
+    pending requests within radius. Never includes the donor's own requests.
+    """
     if not _valid_coords(donor_lat, donor_lon):
         return []
 
@@ -500,8 +539,24 @@ def find_nearby_requests_for_donor(
     except SQLAlchemyError:
         return []
 
+    def can_give(req) -> bool:
+        return donor_profile is None or is_donor_compatible(
+            donor_profile.blood_group, req.blood_group_needed
+        )
+
     results: List[DiscoveryRequestDTO] = []
+    invited = _own_invitations(db, donor_user_id)
+    for match, req in invited:
+        dist = calculate_haversine_distance(
+            donor_lat, donor_lon,
+            float(req.request_latitude), float(req.request_longitude),
+        )
+        results.append(build_discovery_request(req, dist, match, can_give(req)))
+    listed = {req.request_id for _, req in invited}
+
     for req in pending:
+        if req.request_id in listed:
+            continue
         dist = calculate_haversine_distance(
             donor_lat,
             donor_lon,
@@ -519,11 +574,11 @@ def find_nearby_requests_for_donor(
             .first()
         )
         # Every blood group sees the request; only compatible donors may accept.
-        can_donate = donor_profile is None or is_donor_compatible(
-            donor_profile.blood_group, req.blood_group_needed
-        )
-        results.append(build_discovery_request(req, dist, match, can_donate))
+        results.append(build_discovery_request(req, dist, match, can_give(req)))
 
+    # A closed invitation only explains an otherwise empty list: the newest one.
+    live = [r for r in results if r.match_status != "EXPIRED"]
+    results = live or sorted(results, key=lambda r: r.match_id or 0, reverse=True)[:1]
     results.sort(key=lambda x: x.distance_km)
     return results
 

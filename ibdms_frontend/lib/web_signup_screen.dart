@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'api_config.dart';
 import 'utils/eligibility_answers.dart';
+import 'utils/phone.dart';
 import 'widgets/auth_ui.dart';
 import 'web_login_screen.dart';
 
@@ -153,14 +155,8 @@ class _DesktopLayout extends StatelessWidget {
                 ),
                 const Spacer(),
                 Row(children: [
-                  Container(
-                    width: 44, height: 44,
-                    decoration: BoxDecoration(
-                      color: _red, borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.bloodtype, color: Colors.white, size: 26),
-                  ),
-                  const SizedBox(width: 12),
+                  const LoginLogo(height: 72),
+                  const SizedBox(width: 14),
                   const Text('IBDMS',
                       style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Colors.white)),
                 ]),
@@ -266,11 +262,8 @@ class _MobileLayout extends StatelessWidget {
         children: [
           const SizedBox(height: 40),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Container(width: 36, height: 36,
-              decoration: BoxDecoration(color: _red, borderRadius: BorderRadius.circular(10)),
-              child: const Icon(Icons.bloodtype, color: Colors.white, size: 22),
-            ),
-            const SizedBox(width: 10),
+            const LoginLogo(height: 64),
+            const SizedBox(width: 12),
             const Text('IBDMS', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: _slate900)),
           ]),
           const SizedBox(height: 36),
@@ -339,7 +332,8 @@ class _SignupForm extends StatelessWidget {
           // Phone
           _WebField2(label: 'Phone Number', controller: state._phoneCtrl,
               icon: Icons.phone_outlined, keyboardType: TextInputType.phone,
-              validator: (v) => (v == null || v.trim().length < 7) ? 'Invalid phone' : null),
+              inputFormatters: mobileInputFormatters,
+              validator: pakistaniMobileError),
           const SizedBox(height: 14),
 
           _WebField2(label: 'Weight (kg)', controller: state._weightCtrl,
@@ -523,6 +517,7 @@ class _WebField2 extends StatelessWidget {
   final IconData icon;
   final bool obscureText;
   final TextInputType? keyboardType;
+  final List<TextInputFormatter>? inputFormatters;
   final String? Function(String?)? validator;
   final VoidCallback? onToggleObscure;
 
@@ -532,6 +527,7 @@ class _WebField2 extends StatelessWidget {
     required this.icon,
     this.obscureText = false,
     this.keyboardType,
+    this.inputFormatters,
     this.validator,
     this.onToggleObscure,
   });
@@ -547,6 +543,7 @@ class _WebField2 extends StatelessWidget {
           controller: controller,
           obscureText: obscureText,
           keyboardType: keyboardType,
+          inputFormatters: inputFormatters,
           validator: validator,
           style: const TextStyle(fontSize: 14, color: _slate900),
           decoration: InputDecoration(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'api_config.dart';
 import 'utils/eligibility_answers.dart';
+import 'utils/phone.dart';
 import 'home_hub.dart';
 import 'login_screen.dart';
 import 'web_app_shell.dart';
@@ -177,8 +178,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                         ),
                         const SizedBox(height: 4),
                         const Text(
-                          'Your Google account is linked.\n'
-                          'Please complete your medical profile to continue.',
+                          'Please check your details to continue.',
                           style: TextStyle(
                               color: Colors.white70, fontSize: 12),
                         ),
@@ -195,11 +195,9 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                       prefixIcon: Icon(Icons.phone_outlined),
                     ),
                     keyboardType: TextInputType.phone,
+                    inputFormatters: mobileInputFormatters,
                     textInputAction: TextInputAction.next,
-                    validator: (v) =>
-                        (v == null || v.trim().isEmpty)
-                            ? 'Phone number is required'
-                            : null,
+                    validator: pakistaniMobileError,
                   ),
                   const SizedBox(height: 16),
                   DropdownButtonFormField<String>(

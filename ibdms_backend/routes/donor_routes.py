@@ -5,9 +5,15 @@ from pydantic import BaseModel, Field
 from typing import Optional
 
 from config.database import get_db
+from controllers.matching_service import is_exchange
 from middleware.auth_guard import get_current_user
 from models.donor import DonorProfile
 from models.history import DonorDonationHistory
+from controllers.trust_service import (
+    COUNTED_METHODS,
+    trust_for_donor,
+    trust_from_count,
+)
 from models.request import BloodRequest
 from models.user import User
 
@@ -165,6 +171,7 @@ def get_donor_profile(
                     if donor.last_donation_date
                     else None
                 ),
+                "trust": trust_for_donor(db, donor.donor_id),
             }
             if donor
             else None
@@ -436,7 +443,7 @@ def donor_history(
         .first()
     )
     if not donor:
-        return {"total_donations": 0, "donations": []}
+        return {"total_donations": 0, "donations": [], "trust": trust_from_count(0)}
 
     rows = (
         db.query(DonorDonationHistory, BloodRequest)
@@ -447,6 +454,7 @@ def donor_history(
     )
     return {
         "total_donations": sum(h.units for h, _ in rows),
+        "trust": trust_for_donor(db, donor.donor_id),
         "donations": [
             {
                 "donation_id": h.donation_id,
@@ -454,6 +462,9 @@ def donor_history(
                 "donated_on": h.donated_on.isoformat(),
                 "units": h.units,
                 "blood_group": r.blood_group_needed if r else None,
+                "exchange": bool(r) and is_exchange(db, current_user["user_id"], r),
+                "counts_towards_trust": h.verified_via in COUNTED_METHODS,
+                "trust_score_after": h.trust_score_after,
             }
             for h, r in rows
         ],

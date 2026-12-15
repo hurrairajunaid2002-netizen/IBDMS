@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../api_config.dart';
+import 'trust_sync.dart';
 
 /// Result of a donor / recipient match call.
 class MatchCallResult {
@@ -60,9 +61,14 @@ class MatchResponseService {
 
   /// Donor confirms the donation by entering the code the recipient gave them.
   static Future<MatchCallResult> verifyDonation(
-          String token, int matchId, String code) =>
-      _post(token, '/api/alerts/matches/$matchId/verify-donation',
-          {'code': code.trim()});
+      String token, int matchId, String code) async {
+    final result = await _post(
+        token, '/api/alerts/matches/$matchId/verify-donation',
+        {'code': code.trim()});
+    // The response carries the donor's new Trust Factor: show it everywhere now.
+    if (result.ok) TrustSync.publish(result.data['trust']);
+    return result;
+  }
 
   /// Marks an ACCEPTED match as COMPLETED (records history, starts the 60-day rest).
   static Future<MatchCallResult> complete(String token, int matchId) =>

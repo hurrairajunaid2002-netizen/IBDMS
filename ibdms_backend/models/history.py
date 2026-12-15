@@ -4,6 +4,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    String,
     func,
     select,
 )
@@ -40,6 +41,12 @@ class DonorDonationHistory(Base):
     )
     donated_on = Column(Date, nullable=False, index=True)
     units = Column(Integer, nullable=False, default=1)
+    # How the donation was confirmed: 'CODE' (donor entered the recipient's
+    # 6-digit code) or 'RECIPIENT'. Only 'CODE' counts towards the Trust Factor.
+    # Rows from before this column existed are treated as 'CODE'.
+    verified_via = Column(String(12), nullable=False, default="CODE", server_default="CODE")
+    # The donor's Trust Factor (0-100) right after this donation.
+    trust_score_after = Column(Integer, nullable=True)
     created_at = Column(DateTime, server_default=func.now())
 
 

@@ -4,6 +4,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'api_config.dart';
 import 'utils/eligibility_answers.dart';
+import 'utils/phone.dart';
 import 'widgets/auth_ui.dart';
 
 /// Universal Registration Screen — v3.0
@@ -152,6 +153,7 @@ class _SignupScreenState extends State<SignupScreen> {
   @override
   Widget build(BuildContext context) {
     return AuthPage(
+      logo: Center(child: LoginLogo(height: authCompact(context) ? 76 : 104)),
       child: Form(
             key: _formKey,
             child: Column(
@@ -208,22 +210,12 @@ class _SignupScreenState extends State<SignupScreen> {
                   decoration: const InputDecoration(
                     labelText: 'Phone Number',
                     prefixIcon: Icon(Icons.phone_outlined),
-                    hintText: '+92 300 0000000',
+                    hintText: '03XXXXXXXXX',
                   ),
                   keyboardType: TextInputType.phone,
+                  inputFormatters: mobileInputFormatters,
                   textInputAction: TextInputAction.next,
-                  validator: (v) {
-                    if (v == null || v.trim().isEmpty) {
-                      return 'Phone number is required.';
-                    }
-                    final digits =
-                        v.replaceAll(RegExp(r'[\s\-\+\(\)]'), '');
-                    if (!RegExp(r'^\d+$').hasMatch(digits) ||
-                        digits.length < 7) {
-                      return 'Enter a valid phone number.';
-                    }
-                    return null;
-                  },
+                  validator: pakistaniMobileError,
                 ),
                 const SizedBox(height: 20),
 

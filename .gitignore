@@ -75,3 +75,6 @@ Thumbs.db
 # ── DATABASE BACKUPS (contain real data; never commit) ──
 ibdms_backend/backups/
 *.sql
+
+# Generated sample certificates (contain the public server URL)
+ibdms_backend/certificate_preview/

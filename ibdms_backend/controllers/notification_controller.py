@@ -40,6 +40,7 @@ from email.utils import formataddr, formatdate, make_msgid
 from html import escape as html_escape
 from typing import List, Optional
 
+import httpx
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -53,6 +54,10 @@ SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").replace(" ", "").strip()
 SMTP_FROM_NAME = os.getenv("SMTP_FROM_NAME", "IBDMS")
 SMTP_REPLY_TO = os.getenv("SMTP_REPLY_TO", SMTP_USER).strip() or SMTP_USER
 FIREBASE_CRED = os.getenv("FIREBASE_CRED", "")
+# Set on hosts that block SMTP: mail then goes through Brevo's HTTPS API,
+# using SMTP_USER as the (Brevo-verified) sender address.
+BREVO_API_KEY = os.getenv("BREVO_API_KEY", "").strip()
+BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 
 # ── FCM initialisation (lazy, so server starts even without Firebase setup) ──
 _fcm_app = None
@@ -83,7 +88,7 @@ def _get_fcm_app():
 # ── SMTP helpers ──────────────────────────────────────────────────────────────
 
 def _smtp_configured() -> bool:
-    return bool(SMTP_USER and SMTP_PASSWORD)
+    return bool(SMTP_USER and (SMTP_PASSWORD or BREVO_API_KEY))
 
 
 def _html_to_plain(html: str) -> str:
@@ -102,6 +107,8 @@ def _build_message(
     subject: str,
     html_body: str,
     text_body: Optional[str] = None,
+    attachments: Optional[list] = None,
+    inline_images: Optional[dict] = None,
 ) -> MIMEMultipart:
     """
     Build a deliverability-friendly MIME message.
@@ -111,7 +118,10 @@ def _build_message(
       - Both text/plain and text/html parts are included
       - Subjects avoid spam triggers (URGENT, emojis, ALL CAPS)
     """
-    msg = MIMEMultipart("alternative")
+    # With attachments / inline images the body is nested:
+    #   mixed( related( alternative(plain, html), images... ), files... )
+    nested = bool(attachments or inline_images)
+    msg = MIMEMultipart("mixed" if nested else "alternative")
     msg["Subject"] = subject
     msg["From"] = formataddr((SMTP_FROM_NAME, SMTP_USER))
     msg["To"] = to
@@ -124,8 +134,29 @@ def _build_message(
 
     plain = text_body or _html_to_plain(html_body)
     # RFC 2046: plain part first, then HTML.
-    msg.attach(MIMEText(plain, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    if not nested:
+        msg.attach(MIMEText(plain, "plain", "utf-8"))
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+        return msg
+
+    from email.mime.application import MIMEApplication
+    from email.mime.image import MIMEImage
+
+    related = MIMEMultipart("related")
+    alternative = MIMEMultipart("alternative")
+    alternative.attach(MIMEText(plain, "plain", "utf-8"))
+    alternative.attach(MIMEText(html_body, "html", "utf-8"))
+    related.attach(alternative)
+    for cid, (data, subtype) in (inline_images or {}).items():
+        image = MIMEImage(data, _subtype=subtype)
+        image.add_header("Content-ID", f"<{cid}>")
+        image.add_header("Content-Disposition", "inline", filename=f"{cid}.{subtype}")
+        related.attach(image)
+    msg.attach(related)
+    for filename, data, subtype in attachments or []:
+        part = MIMEApplication(data, _subtype=subtype)
+        part.add_header("Content-Disposition", "attachment", filename=filename)
+        msg.attach(part)
     return msg
 
 
@@ -178,20 +209,75 @@ def _log_email(outcome: str, to: str, subject: str) -> None:
         pass
 
 
+def _send_via_brevo(
+    to: str,
+    subject: str,
+    html_body: str,
+    text_body: Optional[str],
+    attempts: int,
+    attachments: Optional[list] = None,
+) -> bool:
+    payload = {
+        "sender": {"name": SMTP_FROM_NAME, "email": SMTP_USER},
+        "replyTo": {"email": SMTP_REPLY_TO},
+        "to": [{"email": to}],
+        "subject": subject,
+        "htmlContent": html_body,
+        "textContent": text_body or _html_to_plain(html_body),
+    }
+    if attachments:
+        import base64
+
+        payload["attachment"] = [
+            {"name": name, "content": base64.b64encode(data).decode("ascii")}
+            for name, data, _subtype in attachments
+        ]
+    for attempt in range(1, attempts + 1):
+        try:
+            res = httpx.post(
+                BREVO_URL, json=payload, headers={"api-key": BREVO_API_KEY}, timeout=20
+            )
+            if res.status_code < 300:
+                _log_email("ACCEPTED by mail service", to, subject)
+                return True
+            _log_email(f"FAILED attempt {attempt}/{attempts}: HTTP {res.status_code}", to, subject)
+            if res.status_code < 500 and res.status_code != 429:
+                return False  # a wrong key or unverified sender will not fix itself
+        except Exception as exc:
+            _log_email(f"FAILED attempt {attempt}/{attempts}: {type(exc).__name__}", to, subject)
+        if attempt < attempts:
+            time.sleep(3 * attempt)
+    return False
+
+
 def _send_email_sync(
     to: str,
     subject: str,
     html_body: str,
     text_body: Optional[str] = None,
     attempts: int = 3,
+    attachments: Optional[list] = None,
+    inline_images: Optional[dict] = None,
 ) -> bool:
-    """Blocking SMTP send with retries. True once the mail server accepts it."""
+    """
+    Blocking send with retries. True once the mail service accepts it.
+
+    `attachments` is a list of (filename, bytes, subtype) such as
+    ("a.pdf", data, "pdf"); `inline_images` maps a Content-ID to
+    (bytes, "png") for <img src="cid:...">.  Brevo's API has no CID support,
+    so inline images are only sent over SMTP.
+    """
     if not _smtp_configured():
         _log_email("SKIPPED (SMTP not configured)", to, subject)
         return False
+    if BREVO_API_KEY:
+        return _send_via_brevo(to, subject, html_body, text_body, attempts, attachments)
     for attempt in range(1, attempts + 1):
         try:
-            msg = _build_message(to, subject, html_body, text_body=text_body)
+            msg = _build_message(
+                to, subject, html_body, text_body=text_body,
+                attachments=attachments, inline_images=inline_images,
+            )
             with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as server:
                 server.ehlo()
                 server.starttls()
@@ -298,7 +384,7 @@ def send_donation_code_email(
     """
     text = (
         f"Hello {recipient_name},\n\n"
-        f"{donor_name} has agreed to donate {blood_group} blood for your request.\n\n"
+        f"{donor_name} has agreed to donate for your {blood_group} request.\n\n"
         f"Give the donor this confirmation code at the meeting point so they can "
         f"verify the donation in the app:\n\n    {code}\n\n"
         "Share it only with this donor, and only at the time of donation.\n"
@@ -406,8 +492,12 @@ def notify_dual_match_found(
     match_id: int,
     request_id: int,
 ) -> None:
-    """Instant push to BOTH parties when a new match is identified."""
-    dist_label = f"{distance_km:.1f} km"
+    """
+    Alert the invited donor. The recipient is deliberately NOT notified here:
+    an invitation is not a found donor. The recipient is told only when a donor
+    accepts (see alerts_routes._finalize_accept). `recipient_token` is kept in
+    the signature for caller compatibility.
+    """
     data = {
         "type": "match_found",
         "match_id": str(match_id),
@@ -415,18 +505,11 @@ def notify_dual_match_found(
         "blood_group": blood_group,
         "distance_km": str(distance_km),
     }
-    if recipient_token:
-        send_fcm_push(
-            recipient_token,
-            "Matching donor found!",
-            f"We found a matching donor {dist_label} away!",
-            data={**data, "role": "recipient"},
-        )
     if donor_token:
         send_fcm_push(
             donor_token,
             "Urgent blood request nearby",
-            "Urgent! A patient nearby matches your blood type. View request.",
+            f"Urgent! A patient nearby needs {blood_group} blood. View request.",
             data={**data, "role": "donor"},
         )
 
@@ -438,7 +521,7 @@ def send_blood_request_alert(
     location_hint: str,
     request_id: int,
 ) -> None:
-    """Send blood-request notification to compatible donors."""
+    """Send blood-request notification to alerted donors (any blood group)."""
     safe_group = html_escape(blood_group)
     safe_location = html_escape(location_hint)
     subject = f"IBDMS blood donation request ({blood_group})"
@@ -450,6 +533,7 @@ def send_blood_request_alert(
       <p style="margin:0 0 12px;color:#333;"><strong>Request ID:</strong> #{request_id}</p>
       <p style="margin:0;color:#333;">
         If you are available and eligible, please open the IBDMS app to respond.
+        If your blood group differs, you can still help as a replacement donor.
       </p>
     """
     text = (
@@ -457,6 +541,7 @@ def send_blood_request_alert(
         f"Location: {location_hint}\n"
         f"Request ID: #{request_id}\n\n"
         "If you are available and eligible, please open the IBDMS app to respond.\n"
+        "If your blood group differs, you can still help as a replacement donor.\n"
     )
     html = _email_shell("Blood donation request", body)
     for email in donor_emails:

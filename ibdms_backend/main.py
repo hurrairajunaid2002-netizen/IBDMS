@@ -41,6 +41,9 @@ from models import (  # noqa: F401
     DonorMatchResponse,
     DonorDonationHistory,
     RecipientReceiptHistory,
+    ChatConversation,
+    ChatMessage,
+    DonationCertificate,
 )
 from routes import (
     auth_routes,
@@ -51,8 +54,10 @@ from routes import (
     admin_routes,
     ws_routes,
     recipient_routes,
+    certificate_routes,
 )
 from controllers.search_engine import start_escalation_worker
+from controllers.certificate_service import start_certificate_worker
 from controllers.notification_controller import init_notifications
 from controllers.ws_hub import hub
 import sys
@@ -94,6 +99,8 @@ app.include_router(donor_routes.router)
 app.include_router(admin_routes.router)
 app.include_router(recipient_routes.router)
 app.include_router(ws_routes.router)
+app.include_router(certificate_routes.router)
+app.include_router(certificate_routes.public_router)
 
 
 # ── Idempotent DB column migrations ──────────────────────────────────────────
@@ -136,13 +143,13 @@ def _run_column_migrations() -> None:
         # v4.1 — match decision states (FOUND / ACCEPTED / CONTINUED_SEARCH)
         (
             "ALTER TABLE donor_match_responses MODIFY COLUMN status "
-            "ENUM('PENDING','FOUND','ACCEPTED','CONTINUED_SEARCH','REJECTED','COMPLETED') "
+            "ENUM('PENDING','FOUND','ACCEPTED','CONTINUED_SEARCH','REJECTED','COMPLETED','EXPIRED') "
             "NOT NULL DEFAULT 'FOUND'"
         ),
         "UPDATE donor_match_responses SET status='FOUND' WHERE status='PENDING'",
         (
             "ALTER TABLE donor_match_responses MODIFY COLUMN status "
-            "ENUM('FOUND','ACCEPTED','CONTINUED_SEARCH','REJECTED','COMPLETED') "
+            "ENUM('FOUND','ACCEPTED','CONTINUED_SEARCH','REJECTED','COMPLETED','EXPIRED') "
             "NOT NULL DEFAULT 'FOUND'"
         ),
         # v4.2 — donor consent: invitations carry a deadline and can EXPIRE
@@ -171,6 +178,10 @@ def _run_column_migrations() -> None:
         # v4.7 - medical screening date and ID-verified date of birth
         "ALTER TABLE donor_profiles ADD COLUMN screened_on DATE NULL",
         "ALTER TABLE donor_profiles ADD COLUMN dob_verified TINYINT(1) NOT NULL DEFAULT 0",
+        # v4.8 - Donor Trust Factor. Existing donations are treated as
+        # code-verified (the only confirmation flow the app used).
+        "ALTER TABLE donor_donation_history ADD COLUMN verified_via VARCHAR(12) NOT NULL DEFAULT 'CODE'",
+        "ALTER TABLE donor_donation_history ADD COLUMN trust_score_after INT NULL",
     ]
     with engine.connect() as conn:
         for sql in migrations:
@@ -366,6 +377,24 @@ def _udp_broadcaster() -> None:
         print(f"WARNING:  UDP broadcaster stopped: {exc}")
 
 
+def _backfill_trust_snapshots() -> None:
+    """Idempotent: fill trust_score_after on history rows that predate the feature."""
+    from config.database import SessionLocal
+    from controllers.trust_service import backfill_snapshots
+
+    db = SessionLocal()
+    try:
+        updated = backfill_snapshots(db)
+        db.commit()
+        if updated:
+            print(f"INFO:     Trust Factor snapshots backfilled for {updated} donation(s).")
+    except Exception as exc:
+        db.rollback()
+        print(f"WARNING:  Trust snapshot backfill skipped: {exc}")
+    finally:
+        db.close()
+
+
 # ── Application startup ───────────────────────────────────────────────────────
 
 @app.on_event("startup")
@@ -374,8 +403,10 @@ async def on_startup() -> None:
     _migrate_recipient_split()
     _migrate_blood_group_dedupe()
     _migrate_donation_history()
+    _backfill_trust_snapshots()
     _seed_admin()
     start_escalation_worker()
+    start_certificate_worker()
     init_notifications()
     await hub.start_drainer()
 
@@ -460,6 +491,16 @@ def health_check():
             "PUT  /api/admin/requests/{id}/override",
         ],
     }
+
+
+# ── Optional: serve the Flutter web build at /app (one tunnel for API + site) ─
+# Build with:  flutter build web --release --base-href /app/
+from pathlib import Path as _Path
+from fastapi.staticfiles import StaticFiles
+
+_WEB_BUILD = _Path(__file__).resolve().parent.parent / "ibdms_frontend" / "build" / "web"
+if (_WEB_BUILD / "index.html").exists():
+    app.mount("/app", StaticFiles(directory=_WEB_BUILD, html=True), name="web")
 
 
 if __name__ == "__main__":

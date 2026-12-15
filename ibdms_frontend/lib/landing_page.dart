@@ -127,6 +127,8 @@ class _Navbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Phones and small tablets: links move into a menu so nothing overflows.
+    final compact = MediaQuery.sizeOf(context).width < 700;
     return Container(
       height: 64,
       decoration: const BoxDecoration(
@@ -137,7 +139,7 @@ class _Navbar extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1280),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
+            padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 24),
             child: Row(
               children: [
                 // Logo — click to scroll to top
@@ -170,18 +172,31 @@ class _Navbar extends StatelessWidget {
                   ),
                 ),
                 const Spacer(),
-                // Nav links — order: Features → About → Download
-                _NavLink(label: 'Features', onTap: onFeatures),
-                const SizedBox(width: 28),
-                _NavLink(label: 'About', onTap: onAbout),
-                const SizedBox(width: 28),
-                _NavLink(label: 'Download', onTap: onDownload),
-                const SizedBox(width: 32),
+                if (!compact) ...[
+                  // Nav links — order: Features → About → Download
+                  _NavLink(label: 'Features', onTap: onFeatures),
+                  const SizedBox(width: 28),
+                  _NavLink(label: 'About', onTap: onAbout),
+                  const SizedBox(width: 28),
+                  _NavLink(label: 'Download', onTap: onDownload),
+                  const SizedBox(width: 32),
+                ],
                 // Sign In button with hover fill
                 _HoverOutlinedButton(
                   label: 'Sign In',
                   onPressed: onSignIn,
                 ),
+                if (compact)
+                  PopupMenuButton<int>(
+                    tooltip: 'Menu',
+                    icon: const Icon(Icons.menu_rounded, color: _slate900),
+                    onSelected: (i) => [onFeatures, onAbout, onDownload][i](),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 0, child: Text('Features')),
+                      PopupMenuItem(value: 1, child: Text('About')),
+                      PopupMenuItem(value: 2, child: Text('Download')),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -283,10 +298,15 @@ class _HeroSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width;
+    final narrow = w < 640;
+    // 58px on desktop, scaling down so a phone never breaks words mid-line.
+    final headSize = (w * 0.105).clamp(30.0, 58.0);
     return Container(
       width: double.infinity,
       color: _white,
-      padding: const EdgeInsets.symmetric(vertical: 96, horizontal: 24),
+      padding: EdgeInsets.symmetric(
+          vertical: narrow ? 40 : 96, horizontal: narrow ? 16 : 24),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 860),
@@ -302,6 +322,7 @@ class _HeroSection extends StatelessWidget {
                 ),
                 child: const Text(
                   '🩸  Pakistan\'s First AI-Powered Blood Network',
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
                     color: _redDark,
@@ -309,24 +330,27 @@ class _HeroSection extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 28),
+              SizedBox(height: narrow ? 20 : 28),
 
               // Headline
               RichText(
                 textAlign: TextAlign.center,
-                text: const TextSpan(
+                text: TextSpan(
                   style: TextStyle(
-                    fontSize: 58,
+                    fontSize: headSize,
                     fontWeight: FontWeight.w900,
                     color: _slate900,
                     height: 1.12,
-                    letterSpacing: -1.5,
+                    letterSpacing: narrow ? -0.8 : -1.5,
                   ),
                   children: [
-                    TextSpan(text: 'Intelligent Blood\nManagement. '),
                     TextSpan(
-                      text: 'Seconds\nSave Lives.',
-                      style: TextStyle(color: _red),
+                        text: narrow
+                            ? 'Intelligent Blood Management. '
+                            : 'Intelligent Blood\nManagement. '),
+                    TextSpan(
+                      text: narrow ? 'Seconds Save Lives.' : 'Seconds\nSave Lives.',
+                      style: const TextStyle(color: _red),
                     ),
                   ],
                 ),
@@ -334,18 +358,22 @@ class _HeroSection extends StatelessWidget {
               const SizedBox(height: 24),
 
               // Subtitle
-              const Text(
-                'IBDMS connects blood seekers with verified donors in real-time with GPS-based\n'
-                'proximity matching. AI-powered chatbot guides you, and automated\n'
-                'blood-bank coordination handles everything in between.',
+              Text(
+                narrow
+                    ? 'IBDMS connects blood seekers with verified donors in real-time with GPS-based '
+                        'proximity matching. AI-powered chatbot guides you, and automated '
+                        'blood-bank coordination handles everything in between.'
+                    : 'IBDMS connects blood seekers with verified donors in real-time with GPS-based\n'
+                        'proximity matching. AI-powered chatbot guides you, and automated\n'
+                        'blood-bank coordination handles everything in between.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 17,
+                  fontSize: narrow ? 15 : 17,
                   color: _slate500,
                   height: 1.7,
                 ),
               ),
-              const SizedBox(height: 36),
+              SizedBox(height: narrow ? 28 : 36),
 
               // CTA buttons
               Wrap(
@@ -399,7 +427,7 @@ class _HeroSection extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 64),
+              SizedBox(height: narrow ? 40 : 64),
 
               // Stats row
               const _StatsRow(),
@@ -423,19 +451,33 @@ class _StatsRow extends StatelessWidget {
       ('56 Days', 'Recovery Period'),
     ];
 
+    final narrow = MediaQuery.sizeOf(context).width < 640;
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 32),
+      padding: EdgeInsets.symmetric(
+          vertical: narrow ? 20 : 28, horizontal: narrow ? 12 : 32),
       decoration: BoxDecoration(
         color: _slate100,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: stats
-            .map((s) => _StatItem(value: s.$1, label: s.$2))
-            .toList(),
-      ),
+      // Phones: a 2x2 grid; wider screens keep the single row.
+      child: narrow
+          ? Wrap(
+              alignment: WrapAlignment.center,
+              runSpacing: 18,
+              children: stats
+                  .map((s) => FractionallySizedBox(
+                        widthFactor: 0.5,
+                        child: _StatItem(value: s.$1, label: s.$2),
+                      ))
+                  .toList(),
+            )
+          : Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: stats
+                  .map((s) => _StatItem(value: s.$1, label: s.$2))
+                  .toList(),
+            ),
     );
   }
 }
@@ -553,11 +595,11 @@ class _ReliabilitySection extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
-                'Every component of IBDMS is engineered to perform under pressure,\n'
-                'because every second counts in a blood emergency.',
+              Text(
+                _lineBreak(context, 'Every component of IBDMS is engineered to perform under pressure,',
+                    'because every second counts in a blood emergency.'),
                 textAlign: TextAlign.center,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 16,
                   color: _slate500,
                   height: 1.6,
@@ -777,10 +819,11 @@ class _EligibilitySectionState extends State<_EligibilitySection> {
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
-                'Select your blood type to instantly see who you can donate to\nand who can donate to you.',
+              Text(
+                _lineBreak(context, 'Select your blood type to instantly see who you can donate to',
+                    'and who can donate to you.'),
                 textAlign: TextAlign.center,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 16,
                   color: _slate500,
                   height: 1.6,
@@ -1039,11 +1082,11 @@ class _DownloadSection extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
-                'The mobile app is the primary interface for blood requesting and emergency.\n'
-                'Only 7.3 MB. Works even on low-end Android devices.',
+              Text(
+                _lineBreak(context, 'The mobile app is the primary interface for blood requesting and emergency.',
+                    'Only 7.3 MB. Works even on low-end Android devices.'),
                 textAlign: TextAlign.center,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 16,
                   color: _slate500,
                   height: 1.6,
@@ -1327,8 +1370,10 @@ class _Footer extends StatelessWidget {
               const SizedBox(height: 48),
               const Divider(color: Color(0xFF1E293B)),
               const SizedBox(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                runSpacing: 8,
                 children: [
                   const Text(
                     '© 2026 IBDMS — Intelligent Blood Donation Management System. All rights reserved.',
@@ -1431,3 +1476,8 @@ class _FooterLinks extends StatelessWidget {
     );
   }
 }
+
+/// Two-line copy on wide screens; one flowing paragraph on narrow ones so the
+/// forced break never leaves a ragged, half-empty line.
+String _lineBreak(BuildContext context, String first, String second) =>
+    MediaQuery.sizeOf(context).width < 900 ? '$first $second' : '$first\n$second';

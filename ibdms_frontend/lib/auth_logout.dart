@@ -4,6 +4,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'landing_page.dart';
 import 'login_screen.dart';
+import 'services/trust_sync.dart';
 
 /// Central sign-out: clears cached auth state and routes by platform.
 class AuthLogout {
@@ -23,6 +24,7 @@ class AuthLogout {
 
   /// Wipe session tokens and third-party auth caches.
   static Future<void> clearSession() async {
+    TrustSync.clear(); // the next account must never see this donor's score
     try {
       final prefs = await SharedPreferences.getInstance();
       for (final key in _authKeys) {

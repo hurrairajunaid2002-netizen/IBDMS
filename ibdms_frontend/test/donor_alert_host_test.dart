@@ -60,6 +60,82 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  Widget app(bool donorMode) => MaterialApp(
+        home: DonorAlertHost(
+          token: 't',
+          donorMode: donorMode,
+          transport: transport,
+          onGoToDonate: () => opened++,
+          child: const Scaffold(body: Text('home')),
+        ),
+      );
+
+  testWidgets('recipient mode never shows the donor popup; donor mode does',
+      (tester) async {
+    transport = _FakeTransport();
+    opened = 0;
+    await tester.pumpWidget(app(false));
+    await settle(tester);
+    transport.push(1);
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 6)); // a poll cycle too
+    await settle(tester);
+    expect(find.text(_title), findsNothing);
+
+    // Switching to Donor mode while the invitation is still open reveals it.
+    await tester.pumpWidget(app(true));
+    await settle(tester);
+    expect(find.text(_title), findsOneWidget);
+
+    // Switching back to Recipient mode removes the popup again.
+    await tester.pumpWidget(app(false));
+    await settle(tester);
+    expect(find.text(_title), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets(
+      'Later hides that request for good (modes, restarts) but new ones still pop up',
+      (tester) async {
+    transport = _FakeTransport();
+    opened = 0;
+    await tester.pumpWidget(app(true));
+    await settle(tester);
+    transport.push(1);
+    await settle(tester);
+    expect(find.text(_title), findsOneWidget);
+    await tester.tap(find.text('Later'));
+    await settle(tester);
+    expect(find.text(_title), findsNothing);
+
+    // Mode switch away and back: request 1 must stay hidden.
+    await tester.pumpWidget(app(false));
+    await settle(tester);
+    await tester.pumpWidget(app(true));
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 6));
+    await settle(tester);
+    expect(find.text(_title), findsNothing);
+
+    // App restart (host rebuilt from scratch, same stored data), feed still
+    // lists request 1 as open: still hidden.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    await tester.pumpWidget(app(true));
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 6));
+    await settle(tester);
+    expect(find.text(_title), findsNothing);
+
+    // A brand-new request still alerts.
+    transport.push(2);
+    await settle(tester);
+    expect(find.text(_title), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
   Future<void> start(WidgetTester tester, {bool enabled = true}) async {
     transport = _FakeTransport();
     opened = 0;

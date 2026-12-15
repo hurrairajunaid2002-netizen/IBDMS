@@ -7,8 +7,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from config.database import get_db
+from controllers import chat_memory
 from controllers.assistant import DEFAULT_SUGGESTIONS, answer
-from middleware.auth_guard import ALGORITHM, SECRET_KEY
+from middleware.auth_guard import ALGORITHM, SECRET_KEY, get_current_user
 
 router = APIRouter(prefix="/api/chatbot", tags=["AI Conversational Agent Pipeline"])
 
@@ -56,6 +57,38 @@ def chat_suggestions():
     return {"suggestions": DEFAULT_SUGGESTIONS}
 
 
+@router.get("/history")
+def chat_history(
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    """The caller's own live chat, plus their first name for the greeting."""
+    user_id = current_user["user_id"]
+    chat_memory.purge_expired(db)
+    return {
+        "name": chat_memory.first_name(db, user_id),
+        "messages": chat_memory.screen_messages(db, user_id),
+    }
+
+
+@router.post("/new")
+def chat_new(
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    chat_memory.start_new(db, current_user["user_id"])
+    return {"ok": True}
+
+
+@router.delete("/history")
+def chat_delete(
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    chat_memory.delete_all(db, current_user["user_id"])
+    return {"ok": True}
+
+
 @router.post("/message")
 def chat_post(
     payload: ChatMessageSchema,
@@ -65,9 +98,22 @@ def chat_post(
     """
     Project assistant. Scope guard + phrase retrieval over the IBDMS knowledge
     base, plus account-aware answers when a valid Bearer token is supplied.
+
+    Signed-in users have their own saved chat memory; the client's history is
+    ignored for them. Visitors keep context only from what they send.
     """
-    history = [turn.model_dump() for turn in payload.history]
-    result = answer(payload.message, db, user_id, history)
+    if user_id is not None and chat_memory.first_name(db, user_id) is None:
+        user_id = None  # account no longer exists
+    message = payload.message.strip()
+    if user_id is None:
+        history = [turn.model_dump() for turn in payload.history]
+        result = answer(message, db, None, history)
+    else:
+        chat_memory.purge_expired(db)
+        context = chat_memory.load_context(db, user_id)
+        result = answer(message, db, user_id, context["history"], context)
+        if message:
+            chat_memory.record(db, user_id, message, result)
     return {
         "reply": result["response"],
         "in_scope": result["in_scope"],

@@ -9,6 +9,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../api_config.dart';
 import '../history_screen.dart';
 import '../services/match_response_service.dart' show formatCountdown;
+import '../services/trust_sync.dart';
 import '../utils/distance_format.dart';
 import 'donation_success_dialog.dart';
 import 'match_found_overlay.dart';
@@ -83,12 +84,14 @@ class _Invite {
     required this.bloodGroup,
     required this.distanceKm,
     required this.deadline,
+    required this.canDonate,
   }) : receivedAt = DateTime.now();
 
   final int matchId;
   final String bloodGroup;
   final num? distanceKm;
   final DateTime? deadline;
+  final bool canDonate;
   final DateTime receivedAt;
 
   int? get secondsLeft => deadline?.difference(DateTime.now()).inSeconds;
@@ -101,8 +104,9 @@ class _Invite {
 /// It also shows the recipient the "donated successfully" animation as soon as
 /// their donor enters the correct code.
 ///
-/// The server decides who is invited (blood compatibility, distance, age,
-/// screening, lock and availability), so this widget adds no eligibility rules.
+/// The server decides who is alerted (distance, age, screening, lock and
+/// availability) and whether their blood group is compatible (`can_donate`),
+/// so this widget adds no eligibility rules.
 /// It listens on the WebSocket and also polls, in case the socket is down.
 class DonorAlertHost extends StatefulWidget {
   const DonorAlertHost({
@@ -111,11 +115,18 @@ class DonorAlertHost extends StatefulWidget {
     required this.onGoToDonate,
     required this.child,
     this.enabled = true,
+    this.donorMode = true,
     this.transport,
   });
 
   final String token;
   final bool enabled;
+
+  /// Donor invitations pop up only while the user is in Donor mode. In
+  /// Recipient mode they are held back (no popup, no sound); the invitation
+  /// stays open and appears if the user switches to Donor mode before it
+  /// expires. Recipient-side events (e.g. donation completed) are unaffected.
+  final bool donorMode;
   final VoidCallback onGoToDonate;
   final Widget child;
   final DonorAlertTransport? transport;
@@ -140,6 +151,33 @@ class _DonorAlertHostState extends State<DonorAlertHost>
   final List<_Invite> _queue = [];
   OverlayEntry? _entry;
   static const _celebratedKey = 'celebrated_donations';
+
+  // Requests the donor tapped "Later" on. Kept apart from _seen so they stay
+  // hidden across mode switches and app restarts, while new requests still pop
+  // up as normal. Match ids are unique per request-and-donor.
+  static const _dismissedKey = 'dismissed_invites';
+  final Set<int> _dismissed = {};
+  Future<void>? _dismissedLoaded;
+
+  Future<void> _loadDismissed() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final id in prefs.getStringList(_dismissedKey) ?? const <String>[]) {
+        final n = int.tryParse(id);
+        if (n != null) _dismissed.add(n);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _rememberDismissed(int matchId) async {
+    _dismissed.add(matchId);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final all = _dismissed.map((e) => '$e').toList();
+      await prefs.setStringList(_dismissedKey,
+          all.sublist(all.length > 200 ? all.length - 200 : 0));
+    } catch (_) {}
+  }
   final Set<int> _completedSeen = {};
   Future<void> _celebrations = Future<void>.value();
 
@@ -155,6 +193,17 @@ class _DonorAlertHostState extends State<DonorAlertHost>
     super.didUpdateWidget(old);
     if (old.token != widget.token || old.enabled != widget.enabled) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+    }
+    if (old.donorMode != widget.donorMode) {
+      if (!widget.donorMode) {
+        // Left Donor mode: drop any popup and forget it so it can reappear
+        // if the user comes back while the invitation is still open.
+        _queue.clear();
+        _seen.clear();
+        _removeEntry();
+      } else {
+        _pollFeed(); // show invitations that are still open right away
+      }
     }
   }
 
@@ -185,6 +234,7 @@ class _DonorAlertHostState extends State<DonorAlertHost>
       return;
     }
     _transport = widget.transport ?? ServerDonorAlertTransport(widget.token);
+    _dismissedLoaded ??= _loadDismissed();
     _listen();
     _poll = Timer.periodic(DonorAlertHost.pollInterval, (_) => _pollFeed());
     _ping = Timer.periodic(
@@ -234,6 +284,15 @@ class _DonorAlertHostState extends State<DonorAlertHost>
         _celebrate(data['match_id'] as int?, data['message']?.toString());
         return;
       }
+      if (data['type'] == 'trust_updated') {
+        TrustSync.publish(data['trust']);
+        return;
+      }
+      if (data['type'] == 'request_closed') {
+        // Another donor filled the request: drop any popup for it right away.
+        _pollFeed();
+        return;
+      }
       if (data['type'] != 'donor_match' || data['status'] != 'FOUND') return;
       final match = data['match_data'] as Map?;
       _add(
@@ -241,6 +300,7 @@ class _DonorAlertHostState extends State<DonorAlertHost>
         bloodGroup: data['blood_group']?.toString(),
         distanceKm: data['distance_km'] as num?,
         secondsLeft: match?['respond_seconds_left'] as int?,
+        canDonate: data['can_donate'] != false,
       );
     } catch (_) {}
   }
@@ -251,6 +311,7 @@ class _DonorAlertHostState extends State<DonorAlertHost>
     _polling = true;
     final startedAt = DateTime.now();
     try {
+      await _dismissedLoaded; // never re-show a request the donor dismissed
       final feed = await transport.fetchFeed();
       if (!mounted || feed == null || transport != _transport) return;
       final open = <int>{};
@@ -272,6 +333,7 @@ class _DonorAlertHostState extends State<DonorAlertHost>
           bloodGroup: alert['blood_group']?.toString(),
           distanceKm: alert['distance_km'] as num?,
           secondsLeft: alert['respond_seconds_left'] as int?,
+          canDonate: alert['can_donate'] != false,
         );
       }
       // Withdraw popups for invitations that closed in the meantime.
@@ -322,14 +384,18 @@ class _DonorAlertHostState extends State<DonorAlertHost>
     required String? bloodGroup,
     required num? distanceKm,
     required int? secondsLeft,
+    required bool canDonate,
   }) {
-    if (!mounted || matchId == null || _seen.contains(matchId)) return;
+    if (!mounted || !widget.donorMode) return;
+    if (matchId == null || _seen.contains(matchId)) return;
+    if (_dismissed.contains(matchId)) return;
     if (secondsLeft != null && secondsLeft <= 0) return;
     _seen.add(matchId);
     _queue.add(_Invite(
       matchId: matchId,
       bloodGroup: bloodGroup ?? '',
       distanceKm: distanceKm,
+      canDonate: canDonate,
       deadline: secondsLeft == null
           ? null
           : DateTime.now().add(Duration(seconds: secondsLeft)),
@@ -371,7 +437,10 @@ class _DonorAlertHostState extends State<DonorAlertHost>
   }
 
   void _dismissCurrent() {
-    if (_queue.isNotEmpty) _queue.removeAt(0);
+    if (_queue.isNotEmpty) {
+      // "Later": this request is not shown again; new ones still are.
+      unawaited(_rememberDismissed(_queue.removeAt(0).matchId));
+    }
     _refreshEntry();
   }
 
@@ -403,6 +472,7 @@ class _DonorAlertHostState extends State<DonorAlertHost>
             distanceKm: invite.distanceKm,
             secondsLeft: invite.secondsLeft,
             waiting: _queue.length - 1,
+            canDonate: invite.canDonate,
             onGoToDonate: _goToDonate,
             onLater: _dismissCurrent,
           ),
@@ -425,6 +495,7 @@ class DonorAlertCard extends StatefulWidget {
     required this.waiting,
     required this.onGoToDonate,
     required this.onLater,
+    this.canDonate = true,
   });
 
   final String bloodGroup;
@@ -433,6 +504,7 @@ class DonorAlertCard extends StatefulWidget {
   final int waiting;
   final VoidCallback onGoToDonate;
   final VoidCallback onLater;
+  final bool canDonate;
 
   @override
   State<DonorAlertCard> createState() => _DonorAlertCardState();
@@ -522,6 +594,11 @@ class _DonorAlertCardState extends State<DonorAlertCard>
                             style: const TextStyle(
                                 color: Colors.white,
                                 fontWeight: FontWeight.w600)),
+                      if (!widget.canDonate)
+                        const Text(
+                            'Your group differs: you can help as a replacement donor.',
+                            style:
+                                TextStyle(color: Colors.white, fontSize: 12)),
                       if (widget.secondsLeft != null)
                         Text(
                             'Respond within ${formatCountdown(widget.secondsLeft!)}',

@@ -38,6 +38,7 @@ class LiveMatchSync {
   void startWebSocket({
     required String token,
     required void Function(Map<String, dynamic> match) onWsMatch,
+    void Function(Map<String, dynamic> event)? onAccepted,
   }) {
     stopWebSocket();
     try {
@@ -50,6 +51,11 @@ class LiveMatchSync {
           try {
             final data = json.decode(raw as String) as Map<String, dynamic>;
             if (data['type'] == 'pong') return;
+            // A donor actually accepted: the only event that means "found".
+            if (data['type'] == 'match_accepted') {
+              onAccepted?.call(data);
+              return;
+            }
             if (data['type'] == 'match_found' && data['status'] == 'FOUND') {
               final match = Map<String, dynamic>.from(
                 data['match_data'] as Map? ?? data,

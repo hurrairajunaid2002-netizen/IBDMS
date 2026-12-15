@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import threading
 from pathlib import Path
@@ -69,7 +70,14 @@ _DOMAIN_SIGNALS = frozenset([
     "storage", "shelf life", "cold chain", "inventory", "blood bank",
     "window period", "screening", "infection", "disease", "disorder",
     "anaemia", "anemia", "cancer",
+    "sbta", "pbta", "sbtp", "pakistan", "sindh", "punjab", "karachi", "lahore",
+    "islamabad", "guideline", "who guideline", "government", "policy",
+    "professional donor", "replacement donor", "voluntary", "licence", "license",
 ])
+
+# Chunks tagged region=Pakistan outrank equally-relevant foreign chunks, so a
+# Pakistani user is answered from SBTA / Government of Pakistan material first.
+_LOCAL_REGION_BONUS = 0.06
 
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Groq's hosted model lineup changes over time (old llama-3.x names have been
@@ -97,21 +105,42 @@ _SYSTEM_PROMPT = (
     "breathing difficulty, loss of consciousness, signs of shock or a severe "
     "allergic/transfusion reaction), tell the user to seek emergency medical "
     "care immediately instead of giving general information.\n"
-    "4. Keep answers concise, clear, and well-structured (short paragraphs or "
-    "bullet points). Do not pad with information the user did not ask for.\n"
+    "4. Write like a polished professional assistant: warm, direct and "
+    "consistent. Open with a one or two sentence answer. A simple question gets "
+    "two to four sentences and no headings. Only when detail is asked for or "
+    "truly needed, add short '### ' headings, '- ' bullet points or numbered steps, and **bold** "
+    "for key terms. Do not use tables, links or emoji. Keep it concise, do not "
+    "pad, and end with at most one short offer of a related follow-up. Use the "
+    "earlier conversation to understand what the user is referring to, and do "
+    "not repeat what you already told them.\n"
     "5. When you state a specific fact from the context, you may mention the "
     "source organisation by name (e.g. 'according to the WHO...'). Do not cite "
     "a source that is not in the provided context.\n"
     "6. You do not have access to the IBDMS database, live donor lists, blood "
     "stock, or any user's personal account data. If asked about those, say "
-    "that question needs the person to be logged in / check their account in "
-    "the app, and that you can only share general medical information here."
+    "where to look in the app (the Request Blood, Active Alerts or Profile "
+    "tab). Do not tell them to log in: they are usually signed in already.\n"
+    "7. Users are in Pakistan. When the context contains passages from "
+    "Pakistani sources (Sindh Act 1997 / SBTA, Punjab Blood Transfusion "
+    "Authority, Government of Pakistan policy), lead with the Pakistani "
+    "requirement and name its source. If a WHO or other international passage "
+    "gives a different figure, say so briefly (e.g. 'WHO/other guidance differs') "
+    "rather than blending the numbers.\n"
+    "8. Be exact about who said what. Never attribute a Punjab standard to SBTA "
+    "or to the Government of Pakistan as a whole, and never state a rule that "
+    "is not in the context. If the user asks for SBTA's own criteria and the "
+    "context only has the Sindh Act or another province's standard, say that "
+    "the Act requires blood banks to follow the Authority's instructions, that "
+    "you can share the related published standard, and that the blood bank "
+    "(or SBTA) confirms the current rule.\n"
+    "9. Do not mention the IBDMS app's own matching/cool-down settings here; "
+    "those are answered elsewhere. Answer with the published guideline."
 )
 
 _EMERGENCY_PATTERNS = re.compile(
     r"(can'?t breathe|cannot breathe|difficulty breathing|severe bleeding|"
     r"won'?t stop bleeding|bleeding (a lot|heavily|won'?t stop)|"
-    r"losing consciousness|lost consciousness|passed out|unconscious|"
+    r"losing consciousness|lost consciousness|passed out|unconscious|not breathing|stopped breathing|"
     r"severe allergic reaction|anaphylaxis|throat (is )?swelling|"
     r"chest pain|can'?t feel|going into shock|severe shock|"
     r"after (my |the )?transfusion.*(fever|chills|pain|breath|rash))",
@@ -178,7 +207,12 @@ class _KnowledgeStore:
             return []
         q_vec = q_vec / q_norm
         scores = self._vectors @ q_vec
-        order = np.argsort(-scores)[:top_k]
+        # Rank with a bonus for Pakistan-specific chunks, but report the raw
+        # cosine so the confidence floor is not inflated.
+        bonus = np.array(
+            [_LOCAL_REGION_BONUS if c.get("region") == "Pakistan" else 0.0 for c in self._chunks]
+        )
+        order = np.argsort(-(scores + bonus))[:top_k]
         return [(self._chunks[i], float(scores[i])) for i in order]
 
 
@@ -190,8 +224,15 @@ def check_emergency(query: str) -> Optional[str]:
     return _EMERGENCY_REPLY if _EMERGENCY_PATTERNS.search(query) else None
 
 
+def is_enabled() -> bool:
+    """RAG_ENABLED=false skips the embedding model, which needs several hundred MB."""
+    return os.getenv("RAG_ENABLED", "true").strip().lower() not in ("0", "false", "no")
+
+
 def retrieve(query: str, top_k: int = _TOP_K) -> list[tuple[dict, float]]:
     """Cheap local semantic search (no network call). Returns (chunk, cosine_score) pairs."""
+    if not is_enabled():
+        return []
     return _store.search(query, top_k=top_k)
 
 
@@ -224,6 +265,14 @@ def _build_context_block(hits: list[tuple[dict, float]]) -> str:
     return "\n\n---\n\n".join(parts)
 
 
+def _tidy_citations(text: str) -> str:
+    """The model sometimes cites as 【Source】; show ordinary brackets instead."""
+    text = re.sub(r"(?:【[^】]*】)+",
+                  lambda m: " (" + ", ".join(re.findall(r"【([^】]*)】", m.group(0))) + ")",
+                  text)
+    return re.sub(r"  +\(", " (", text)
+
+
 def _call_groq(api_key: str, messages: list[dict], model: str) -> Optional[str]:
     try:
         resp = httpx.post(
@@ -244,12 +293,73 @@ def _call_groq(api_key: str, messages: list[dict], model: str) -> Optional[str]:
         if resp.status_code == 200:
             data = resp.json()
             content = data["choices"][0]["message"]["content"].strip()
-            return content or None
+            return _tidy_citations(content) or None
         logger.warning("Groq call failed (%s): %s", resp.status_code, resp.text[:300])
         return None
     except (httpx.HTTPError, KeyError, ValueError) as exc:
         logger.warning("Groq call error: %s", exc)
         return None
+
+
+def to_english(message: str, api_key: str) -> Optional[str]:
+    """The knowledge base is English, so other messages are translated first."""
+    if not api_key:
+        return None
+    messages = [
+        {"role": "system", "content": (
+            "Translate the user's Roman Urdu message into one short English "
+            "sentence. Output only the translation. Do not answer it.")},
+        {"role": "user", "content": message},
+    ]
+    return (_call_groq(api_key, messages, _GROQ_MODEL_PRIMARY)
+            or _call_groq(api_key, messages, _GROQ_MODEL_FALLBACK))
+
+
+_INTERPRET_PROMPT = (
+    "You work out what a user means in a chat with the assistant of IBDMS, a blood "
+    "donation app. Allow for any wording, typos, slang and Roman Urdu. Read the "
+    "message in the light of the earlier conversation. Never answer the user. "
+    "Output exactly one line, one of:\n"
+    "YES - accepts what was offered, or just asks to be told more (how, aur batao)\n"
+    "NO - declines it\n"
+    "ACK - merely acknowledges\n"
+    "THANKS - thanks the assistant\n"
+    "BYE - is clearly leaving\n"
+    "SELF - small talk, or a question about the assistant itself\n"
+    "APP: <topic id> - wants to do something in the app or know how it works; "
+    "use an id from APP TOPICS\n"
+    "ACCOUNT: <id> - asks about their own records; id is one of request_status, "
+    "donor_status (can they donate now or when), history, invitations, profile, "
+    "trust (their own Trust Factor). Prefer this over HEALTH whenever they ask when "
+    "THEY may donate again\n"
+    "HEALTH: <their question in English, understandable on its own> - about blood, "
+    "donation or health, with words like 'it' or 'the second one' replaced by what "
+    "they refer to\n"
+    "A term, abbreviation, organisation or law connected with blood (SBTA = Sindh "
+    "Blood Transfusion Authority, PBTA, WHO and so on) is HEALTH, even as a single word.\n"
+    "UNCLEAR - cannot tell what they mean\n"
+    "UNRELATED - nothing to do with blood, health or the app. Questions about "
+    "privacy, phone numbers, notifications, location or accounts are APP, not this"
+)
+
+
+def interpret(message: str, history: Optional[list[dict]], api_key: str,
+              topics: str = "") -> Optional[str]:
+    """One of the labels above, or None when the AI service cannot say."""
+    if not api_key:
+        return None
+    chat = "\n".join(
+        f"{'User' if t.get('role') == 'user' else 'Assistant'}: {str(t.get('content', ''))[:400]}"
+        for t in (history or [])[-4:]
+    )
+    messages = [
+        {"role": "system", "content": f"{_INTERPRET_PROMPT}\n\nAPP TOPICS:\n{topics}"},
+        {"role": "user", "content": f"CONVERSATION:\n{chat or '(none)'}\n\nNEW MESSAGE: {message}"},
+    ]
+    # The smaller model first: it has its own rate limit, leaving the larger for answers.
+    out = (_call_groq(api_key, messages, _GROQ_MODEL_FALLBACK)
+           or _call_groq(api_key, messages, _GROQ_MODEL_PRIMARY))
+    return out.strip().splitlines()[0].strip() if out else None
 
 
 def _fallback_from_chunks(hits: list[tuple[dict, float]]) -> str:
@@ -276,6 +386,10 @@ def generate_answer(
     hits: list[tuple[dict, float]],
     history: Optional[list[dict]] = None,
     groq_api_key: str = "",
+    question: Optional[str] = None,
+    name: Optional[str] = None,
+    summary: Optional[str] = None,
+    language: Optional[str] = None,
 ) -> dict:
     """
     Generates the final answer from already-retrieved hits (see retrieve()).
@@ -296,7 +410,16 @@ def generate_answer(
             "source": "rag_fallback",
         }
 
-    messages = [{"role": "system", "content": _SYSTEM_PROMPT}]
+    system = _SYSTEM_PROMPT
+    if name:
+        system += (f"\n\nThe user's first name is {name}. Use it occasionally and "
+                   "naturally, not in every reply.")
+    if summary:
+        system += f"\n\nEarlier in this conversation the user asked: {summary}"
+    if language:
+        system += (f"\n\nThe user writes in {language}. Reply in {language}, using "
+                   "Latin letters, and keep medical terms and numbers exact.")
+    messages = [{"role": "system", "content": system}]
     for turn in (history or [])[-6:]:
         role = "user" if turn.get("role") == "user" else "assistant"
         content = str(turn.get("content", ""))[:800]
@@ -304,7 +427,7 @@ def generate_answer(
             messages.append({"role": role, "content": content})
     messages.append({
         "role": "user",
-        "content": f"CONTEXT:\n{context_block}\n\nQUESTION: {query}",
+        "content": f"CONTEXT:\n{context_block}\n\nQUESTION: {question or query}",
     })
 
     generated = _call_groq(groq_api_key, messages, _GROQ_MODEL_PRIMARY)

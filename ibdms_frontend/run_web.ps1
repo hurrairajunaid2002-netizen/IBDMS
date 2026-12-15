@@ -1,4 +1,4 @@
-# IBDMS — start Flutter web on port 8080 (safe to run multiple times).
+# IBDMS - start Flutter web on port 8080 (safe to run multiple times).
 $port = 8080
 $frontendDir = $PSScriptRoot
 
@@ -15,7 +15,7 @@ foreach ($line in $listening) {
             Write-Host "  Website is ALREADY running!" -ForegroundColor Green
             Write-Host "  Open: http://localhost:$port" -ForegroundColor Cyan
             Write-Host ""
-            Write-Host "  Do NOT run 'flutter run' again — that causes the port error." -ForegroundColor Yellow
+            Write-Host "  Do NOT run 'flutter run' again - that causes the port error." -ForegroundColor Yellow
             exit 0
         }
         if ($proc) {

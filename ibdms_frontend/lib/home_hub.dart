@@ -97,6 +97,7 @@ class _HomeHubState extends State<HomeHub> {
         );
       case 3:
         return UserProfileScreen(
+          isActive: _currentIndex == 3,
           token: _token,
           // Profile follows the Request/Donate toggle so the label matches the
           // mode the user is in. Administrators keep their real role.
@@ -138,6 +139,8 @@ class _HomeHubState extends State<HomeHub> {
     return DonorAlertHost(
       token: _token,
       enabled: !_needsRoleSelection,
+      // Invitations pop up only in Donor mode, never for a recipient.
+      donorMode: _donorMode,
       // "Go to Donate" is already an explicit choice, and the invitation is
       // counting down, so it is not asked a second time.
       onGoToDonate: () => _openTab(alertsTab),

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
@@ -103,6 +104,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   }
 
   Future<void> _bootstrap() async {
+    await _askForLocation();
     await Future.wait([_getPosition(), _checkDonorProfile(), _checkCooldown()]);
     await _syncDonorLocation();
     await _loadAlerts();
@@ -143,46 +145,37 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
 
+      // A request that was cancelled or filled brings no new alert, it just
+      // drops out of the feed: reload the list when that happens.
+      final open = (data['alerts'] as List? ?? [])
+          .where((e) => (e as Map)['alert_type'] == 'donor_match')
+          .map((e) => '${(e as Map)['match_id']}:${e['status']}')
+          .join(',');
+      final changed = _openInvites != null && open != _openInvites;
+      _openInvites = open;
+      if (changed && newAlerts.isEmpty && mounted) await _loadAlerts();
+
       if (newAlerts.isNotEmpty && mounted) {
         for (final alert in newAlerts) {
           final alertId = alert['alert_id']?.toString();
           if (alertId != null) _liveSync.markAlertSeen(alertId);
-          // New invitations and completed donations are announced app-wide
-          // by DonorAlertHost; the list here carries Accept / Decline.
-          if (alert['alert_type']?.toString() == 'donation_completed' ||
-              (alert['alert_type']?.toString() == 'donor_match' &&
-                  alert['status']?.toString() == 'FOUND')) {
-            continue;
-          }
+          // Invitations and completed donations are announced app-wide by
+          // DonorAlertHost, and an accepted request is shown on the Request
+          // screen. The list below refreshes for those, with no extra popup.
+          // Only a withdrawn donor warrants an interruption here.
+          if (alert['alert_type']?.toString() != 'donor_withdrawn') continue;
+
           await MatchFoundOverlay.notifyUser();
           if (!mounted) return;
-
-          if (alert['alert_type']?.toString() == 'donor_withdrawn') {
-            await showDialog<void>(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: Text(alert['title']?.toString() ?? 'Donor unavailable'),
-                content: Text(alert['message']?.toString() ?? ''),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    child: const Text('OK'),
-                  ),
-                ],
-              ),
-            );
-            continue;
-          }
-
           await showDialog<void>(
             context: context,
             builder: (ctx) => AlertDialog(
-              title: Text(alert['title']?.toString() ?? 'Urgent request nearby'),
+              title: Text(alert['title']?.toString() ?? 'Donor unavailable'),
               content: Text(alert['message']?.toString() ?? ''),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('View in list'),
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('OK'),
                 ),
               ],
             ),
@@ -193,6 +186,8 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
       }
     } catch (_) {}
   }
+
+  String? _openInvites; // donor invitations in the last feed
 
   /// Push live GPS to donor_profiles — matching reads DB coords, not phone cache.
   Future<void> _syncDonorLocation() async {
@@ -217,7 +212,20 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     } catch (_) {}
   }
 
-  // ── GPS (passive — no requestPermission) ─────────────────────────────────
+  // ── GPS ───────────────────────────────────────────────────────────────────
+
+  /// Without a real position a donor is never matched, so ask for it once.
+  Future<void> _askForLocation() async {
+    try {
+      if (await Geolocator.checkPermission() == LocationPermission.denied) {
+        await Geolocator.requestPermission();
+      }
+    } catch (_) {}
+  }
+
+  Future<Position> _fix(LocationAccuracy accuracy) =>
+      Geolocator.getCurrentPosition(desiredAccuracy: accuracy)
+          .timeout(const Duration(seconds: 8));
 
   Future<void> _getPosition() async {
     try {
@@ -229,13 +237,18 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
       // Seed instantly from the last cached fix so the UI isn't blank, but
       // ALWAYS refine to a fresh reading. A cached fix can be far out of date,
       // which is what made the donor's location and distance look stale.
-      final last = await Geolocator.getLastKnownPosition();
-      if (last != null) _position = last;
-      _position = await Geolocator.getCurrentPosition(
-              desiredAccuracy: LocationAccuracy.high)
-          .timeout(const Duration(seconds: 8));
+      // Not available in a browser, where asking for it throws.
+      if (!kIsWeb) {
+        final last = await Geolocator.getLastKnownPosition();
+        if (last != null) _position = last;
+      }
+      _position = await _fix(LocationAccuracy.high);
     } catch (_) {
-      // Keep the last-known seed if the fresh fix throws or times out.
+      // Indoors a GPS fix can take too long: Wi-Fi and mobile network are
+      // enough for matching. Any last-known position is kept if this fails too.
+      try {
+        _position = await _fix(LocationAccuracy.medium);
+      } catch (_) {}
     }
   }
 
@@ -300,8 +313,20 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
   Future<void> _submitEnrolment(Map<String, dynamic> payload) async {
     if (_enrolling) return;
     setState(() => _enrolling = true);
-    final lat = _position?.latitude ?? 24.8607;
-    final lon = _position?.longitude ?? 67.0011;
+    if (_position == null) {
+      await _askForLocation();
+      await _getPosition();
+    }
+    if (!mounted) return;
+    // A made-up position would hide every nearby request from this donor.
+    if (_position == null) {
+      setState(() => _enrolling = false);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Turn on location and allow access, then try again.')));
+      return;
+    }
+    final lat = _position!.latitude;
+    final lon = _position!.longitude;
     try {
       final res = await http
           .post(
@@ -734,22 +759,27 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(children: [
-                    Icon(_available ? Icons.circle : Icons.circle_outlined,
-                        size: 10, color: Colors.white),
-                    const SizedBox(width: 6),
-                    Text(
-                      _available
-                          ? 'I am Available to Donate'
-                          : 'Currently Unavailable',
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600),
-                    ),
-                  ]),
-                  if (_position != null)
-                    Text('GPS Active',
+                  Flexible(
+                    child: Row(children: [
+                      Icon(_available ? Icons.circle : Icons.circle_outlined,
+                          size: 10, color: Colors.white),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _available
+                              ? 'I am Available to Donate'
+                              : 'Currently Unavailable',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ]),
+                  ),
+                  if (_available || _position != null)
+                    Text(_position != null ? 'GPS Active' : 'Location off: no alerts',
                         style: TextStyle(
                             color: Colors.white.withAlpha(200),
                             fontSize: 11)),
@@ -903,11 +933,15 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     }
     return RefreshIndicator(
       onRefresh: _loadAlerts,
-      child: ListView.builder(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        itemCount: _alerts.length,
-        itemBuilder: (_, i) => _buildAlertCard(_alerts[i]),
-      ),
+      child: LayoutBuilder(builder: (_, box) {
+        // Keep cards a readable width on wide screens.
+        final side = box.maxWidth > 840 ? (box.maxWidth - 816) / 2 : 12.0;
+        return ListView.builder(
+          padding: EdgeInsets.symmetric(horizontal: side, vertical: 4),
+          itemCount: _alerts.length,
+          itemBuilder: (_, i) => _buildAlertCard(_alerts[i]),
+        );
+      }),
     );
   }
 
@@ -965,7 +999,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 3),
-                    Row(children: [
+                    Wrap(children: [
                       Text(
                         '$bloodGroup  •  $distance away  •  ',
                         style:
@@ -988,7 +1022,9 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
                           var label = alertStatus == 'Pending'
                               ? 'Awaiting response'
                               : alertStatus;
-                          if (matchStatus == 'EXPIRED' ||
+                          if (matchStatus == 'ACCEPTED') {
+                            label = 'You accepted';
+                          } else if (matchStatus == 'EXPIRED' ||
                               (matchStatus == 'FOUND' && secondsLeft == 0)) {
                             label = 'Invitation expired';
                           } else if (matchStatus == 'FOUND' &&
@@ -1181,7 +1217,30 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     );
   }
 
+  /// The response buttons, with a notice for a donor of a different group.
   Widget _matchActions(
+      Map<String, dynamic> alert, BuildContext sheetCtx, int? secs) {
+    final buttons = _matchButtons(alert, sheetCtx, secs);
+    if (alert['can_donate'] != false) return buttons;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Your blood cannot be transfused to this '
+          '${alert['blood_group_needed'] ?? ''} patient. You can still help as '
+          'a replacement donor: the blood bank decides whether to accept your '
+          'donation and arranges compatible blood.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Colors.orange[800], fontSize: 12.5),
+        ),
+        const SizedBox(height: 10),
+        buttons,
+      ],
+    );
+  }
+
+  Widget _matchButtons(
       Map<String, dynamic> alert, BuildContext sheetCtx, int? secs) {
     final matchId = alert['match_id'] as int?;
     final matchStatus = alert['match_status']?.toString();
@@ -1323,6 +1382,8 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
                     onPressed: () => Navigator.pop(context)),
               ]),
               const SizedBox(height: 16),
+              _detailRow(Icons.water_drop_outlined, 'Blood Group Needed',
+                  alert['blood_group_needed']?.toString() ?? '?'),
               _detailRow(Icons.location_on_outlined, 'Location',
                   alert['location_hint']?.toString() ?? 'N/A'),
               _detailRow(Icons.straighten, 'Distance',

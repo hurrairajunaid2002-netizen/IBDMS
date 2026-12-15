@@ -15,6 +15,7 @@ import 'widgets/my_location_fab.dart';
 import 'widgets/donor_contact_block.dart';
 import 'widgets/match_decision_card.dart';
 import 'widgets/match_found_overlay.dart';
+import 'widgets/trust_factor.dart';
 
 /// Emergency Blood Search — open to ALL authenticated users.
 ///
@@ -246,12 +247,6 @@ class _EmergencyScreenState extends State<EmergencyScreen>
 
         if (_searchStatus == 'Pending') {
           _startCountdown();
-          final initialFound = _matchedDonors
-              .where((d) => d['status']?.toString() == 'FOUND')
-              .toList();
-          if (mounted && initialFound.isNotEmpty) {
-            await _triggerMatchPopups(initialFound);
-          }
           _startLivePolling();
         } else {
           _endSearch(fromBackend: true);
@@ -333,6 +328,8 @@ class _EmergencyScreenState extends State<EmergencyScreen>
         });
         unawaited(_triggerMatchPopups([match]));
       },
+      // Instant flip to "Donor Found" the moment a donor accepts.
+      onAccepted: (_) => unawaited(_fetchLive()),
     );
     _liveSync.startPolling(
       isActive: () => mounted && _isSearching && _activeRequestId != null,
@@ -340,26 +337,14 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     );
   }
 
-  /// New FOUND donors: a short notice only. The donor must accept before any
-  /// contact details are shared (see [_hydrateAcceptedContacts]).
+  /// Records match events as seen. Deliberately silent: a donor being alerted
+  /// is not a found donor. The "donor accepted" notice and contact details are
+  /// shown by [_hydrateAcceptedContacts] once the donor really accepts.
   Future<void> _triggerMatchPopups(List<Map<String, dynamic>> events) async {
     if (!mounted) return;
     for (final match in events) {
       final id = match['match_id'] as int?;
-      if (id == null || _liveSync.seenMatchIds.contains(id)) continue;
-      _liveSync.markMatchSeen(id);
-      if (match['status']?.toString() != 'FOUND') continue;
-      await MatchFoundOverlay.notifyUser();
-      if (!mounted) return;
-      final dist = match['distance_label']?.toString() ??
-          formatDistance(match['distance_km'] as num?, away: true);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-              'Compatible donor found ($dist). Waiting for them to accept…'),
-          duration: const Duration(seconds: 4),
-        ),
-      );
+      if (id != null) _liveSync.markMatchSeen(id);
     }
   }
 
@@ -404,7 +389,9 @@ class _EmergencyScreenState extends State<EmergencyScreen>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'A donor accepted your request!',
+                auth['exchange'] == true
+                    ? 'A replacement donor offered to help'
+                    : 'A donor accepted your request!',
                 style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w800,
                       color: Colors.green[800],
@@ -483,43 +470,40 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     } catch (_) {}
   }
 
-  void _scrollToDecisionCard() {
-    final ctx = _decisionSectionKey.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(
-        ctx,
-        duration: const Duration(milliseconds: 400),
-        curve: Curves.easeInOut,
-      );
-    }
-  }
+  /// True only once a donor has actually accepted this request.
+  bool get _donorFound => _matchedDonors.any((d) {
+        final s = d['status']?.toString() ?? '';
+        return s == 'ACCEPTED' || s == 'COMPLETED';
+      });
 
-  /// First donor still deciding (FOUND).
-  Map<String, dynamic>? get _waitingMatch {
-    for (final d in _matchedDonors) {
-      if ((d['status']?.toString() ?? '') == 'FOUND') return d;
-    }
-    return null;
-  }
-
-  /// Card to feature: an accepted donor first, otherwise the first waiting one.
+  /// Card to feature: the accepted donor. Null (no card) while still searching.
   Map<String, dynamic>? get _featuredMatch {
     for (final d in _matchedDonors) {
       final status = d['status']?.toString() ?? '';
       if (status == 'ACCEPTED' || status == 'COMPLETED') return d;
     }
-    return _waitingMatch;
+    return null;
   }
 
   Future<void> _cancelSearch() async {
     if (_activeRequestId == null) return;
+    var cancelled = false;
     try {
-      await http.post(
+      final res = await http.post(
         Uri.parse(
             '${ApiConfig.baseUrl}/api/requests/$_activeRequestId/cancel'),
         headers: {'Authorization': 'Bearer ${widget.token}'},
       ).timeout(const Duration(seconds: 8));
+      cancelled = res.statusCode == 200;
     } catch (_) {}
+    if (!cancelled) {
+      // Donors would still see the request, so do not claim it is gone.
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Could not cancel. Please try again.')));
+      }
+      return;
+    }
     _endSearch(fromBackend: false);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -589,7 +573,8 @@ class _EmergencyScreenState extends State<EmergencyScreen>
 
   String get _compatibilitySearchLabel {
     if (_compatibleDonorGroups.isEmpty) return '';
-    return 'Searching for compatible donors (${_compatibleDonorGroups.join(', ')})…';
+    return 'Alerting donors of all blood groups · compatible for transfusion: '
+        '${_compatibleDonorGroups.join(', ')}';
   }
 
   String get _countdownLabel {
@@ -604,7 +589,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     if (!_isSearching && !_searchComplete) return [];
     final isComplete = !_isSearching && _searchComplete;
     final color = isComplete
-        ? (_matchedCount > 0 ? Colors.green : Colors.grey)
+        ? (_donorFound ? Colors.green : Colors.grey)
         : Colors.blue;
     return [
       CircleMarker(
@@ -710,14 +695,6 @@ class _EmergencyScreenState extends State<EmergencyScreen>
             ),
       body: Column(
         children: [
-          if (_isSearching && _waitingMatch != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-              child: MatchFoundBanner(
-                match: _waitingMatch!,
-                onTap: _scrollToDecisionCard,
-              ),
-            ),
           _buildFilterBar(),
           Expanded(child: _buildMapBody()),
           if (_searchComplete) _buildResultPanel(),
@@ -725,6 +702,11 @@ class _EmergencyScreenState extends State<EmergencyScreen>
       ),
     );
   }
+
+  /// True on the website's desktop/tablet shell, where the floating chat
+  /// button sits in the map's bottom-right corner (phones have no such button).
+  bool _chatButtonSharesCorner(BuildContext context) =>
+      widget.embedInShell && MediaQuery.sizeOf(context).width >= 700;
 
   void _showInfoDialog() => showDialog(
         context: context,
@@ -747,16 +729,31 @@ class _EmergencyScreenState extends State<EmergencyScreen>
 
   // ── Filter bar ────────────────────────────────────────────────────────────
 
-  Widget _buildFilterBar() {
+  Widget _buildFilterBar() =>
+      widget.embedInShell ? _buildWebFilterBar() : _buildAppFilterBar();
+
+  // Mobile app: unchanged layout (chips on the left, search on the right).
+  Widget _buildAppFilterBar() {
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: Row(
         children: [
-          _infoChip('Blood Type', _selectedBloodGroup, Colors.red.shade700),
-          const SizedBox(width: 8),
-          _infoChip('Urgency', _selectedUrgency, _urgencyColor(_selectedUrgency)),
-          const Spacer(),
+          // The chips share the space left of the button; Expanded keeps them
+          // at the left edge and stops a long value from overflowing.
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                    child: _infoChip('Blood Type', _selectedBloodGroup,
+                        Colors.red.shade700)),
+                const SizedBox(width: 8),
+                Flexible(
+                    child: _infoChip('Urgency', _selectedUrgency,
+                        _urgencyColor(_selectedUrgency))),
+              ],
+            ),
+          ),
           SizedBox(
             height: 40,
             child: ElevatedButton.icon(
@@ -791,6 +788,111 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     );
   }
 
+  // Website: a toolbar - what you are searching for on the left, the actions
+  // grouped together on the right.
+  Widget _buildWebFilterBar() {
+    final busy = _isSearching || _gpsLoading;
+    return LayoutBuilder(builder: (context, box) {
+      final compact = box.maxWidth < 560;
+      return Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+        ),
+        padding: EdgeInsets.symmetric(
+            horizontal: compact ? 12 : 20, vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  _webFilterPill(Icons.bloodtype_outlined, 'Blood type',
+                      _selectedBloodGroup, Colors.red.shade700),
+                  _webFilterPill(Icons.priority_high_rounded, 'Urgency',
+                      _selectedUrgency, _urgencyColor(_selectedUrgency)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            if (compact)
+              IconButton.outlined(
+                tooltip: 'Search options',
+                onPressed: _isSearching ? null : _showConfigSheet,
+                icon: const Icon(Icons.tune, size: 20),
+              )
+            else
+              OutlinedButton.icon(
+                onPressed: _isSearching ? null : _showConfigSheet,
+                icon: const Icon(Icons.tune, size: 18),
+                label: const Text('Options'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF334155),
+                  side: const BorderSide(color: Color(0xFFE2E8F0)),
+                  minimumSize: const Size(0, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              onPressed: busy ? null : _startSearch,
+              icon: _isSearching
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.search, size: 20),
+              label: Text(_isSearching ? 'Searching…' : 'Search donors'),
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size(0, 44),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 22),
+                textStyle: const TextStyle(
+                    fontSize: 14.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  Widget _webFilterPill(
+          IconData icon, String label, String value, Color color) =>
+      Material(
+        color: color.withAlpha(18),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: color.withAlpha(90)),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: _isSearching ? null : _showConfigSheet,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 16, color: color),
+                const SizedBox(width: 6),
+                Text('$label: ',
+                    style: const TextStyle(
+                        fontSize: 12.5, color: Color(0xFF64748B))),
+                Text(value,
+                    style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: color)),
+              ],
+            ),
+          ),
+        ),
+      );
+
   Widget _infoChip(String label, String value, Color color) => GestureDetector(
         onTap: _isSearching ? null : _showConfigSheet,
         child: Column(
@@ -808,6 +910,8 @@ class _EmergencyScreenState extends State<EmergencyScreen>
                 border: Border.all(color: color.withAlpha(100)),
               ),
               child: Text(value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                       color: color,
                       fontWeight: FontWeight.bold,
@@ -1114,8 +1218,10 @@ class _EmergencyScreenState extends State<EmergencyScreen>
 
         // ── My Location FAB ───────────────────────────────────────────────
         Positioned(
-          right: 16,
-          bottom: 24,
+          // Website: the floating chat button owns the bottom-right corner, so
+          // the location button stacks above it, centred on the same line.
+          right: _chatButtonSharesCorner(context) ? 4 : 16,
+          bottom: _chatButtonSharesCorner(context) ? 84 : 24,
           child: MyLocationFab(
             mapController: _mapController,
             mapReady: _mapReady,
@@ -1162,7 +1268,9 @@ class _EmergencyScreenState extends State<EmergencyScreen>
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'Searching within ${_currentRadiusKm.toInt()} km…',
+                      _donorFound
+                          ? 'Donor Found'
+                          : 'Searching for Donors within ${_currentRadiusKm.toInt()} km…',
                       style: const TextStyle(
                           fontWeight: FontWeight.bold, fontSize: 14),
                     ),
@@ -1269,24 +1377,34 @@ class _EmergencyScreenState extends State<EmergencyScreen>
               Row(
                 children: [
                   Icon(
-                    _matchedCount > 0
-                        ? Icons.group
-                        : Icons.person_search_outlined,
+                    _donorFound
+                        ? Icons.check_circle
+                        : (_matchedCount > 0
+                            ? Icons.hourglass_top
+                            : Icons.person_search_outlined),
                     size: 14,
-                    color: _matchedCount > 0
+                    color: _donorFound
                         ? Colors.green[700]
-                        : Colors.grey[500],
+                        : (_matchedCount > 0
+                            ? Colors.orange[800]
+                            : Colors.grey[500]),
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    _matchedCount > 0
-                        ? '$_matchedCount compatible donor(s) found within ${_currentRadiusKm.toInt()} km'
-                        : 'No donors in range yet — expanding soon…',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: _matchedCount > 0
-                          ? Colors.green[700]
-                          : Colors.grey[500],
+                  Expanded(
+                    child: Text(
+                      _donorFound
+                          ? 'A donor accepted your request'
+                          : (_matchedCount > 0
+                              ? 'Awaiting Donor Response — $_matchedCount eligible donor(s) alerted within ${_currentRadiusKm.toInt()} km'
+                              : 'No donors in range yet — expanding soon…'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: _donorFound
+                            ? Colors.green[700]
+                            : (_matchedCount > 0
+                                ? Colors.orange[800]
+                                : Colors.grey[500]),
+                      ),
                     ),
                   ),
                 ],
@@ -1354,7 +1472,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     final fulfilled = _searchStatus == 'Fulfilled';
     final statusColor = fulfilled ? Colors.green[800] : Colors.grey[700];
     final msg = fulfilled
-        ? '$_matchedCount donor(s) alerted within ${_currentRadiusKm.toInt()} km.'
+        ? 'Donor Found — ${_matchedDonors.where((d) => d['status'] == 'ACCEPTED' || d['status'] == 'COMPLETED').length} donor(s) accepted.'
         : _searchStatus == 'Unfulfilled'
             ? 'No donors found within 50 km — Admin notified.'
             : 'Search completed.';
@@ -1402,7 +1520,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
           if (_matchedDonors.isNotEmpty) ...[
             const Divider(height: 8),
             SizedBox(
-              height: 108,
+              height: 148,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: _matchedDonors.length,
@@ -1429,6 +1547,9 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     final phone = auth?['phone']?.toString();
     final showPhone =
         (status == 'ACCEPTED' || status == 'COMPLETED') && phone != null;
+    final trust = (status == 'ACCEPTED' || status == 'COMPLETED')
+        ? TrustFactor.fromJson(d['trust'] ?? auth?['trust'])
+        : null;
 
     Color badgeBg;
     Color badgeFg;
@@ -1452,7 +1573,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     }
 
     return Container(
-        width: 148,
+        width: 176,
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           color: Colors.blue[50],
@@ -1486,6 +1607,10 @@ class _EmergencyScreenState extends State<EmergencyScreen>
             else
               Text('🔒 Unlocks when donor accepts',
                   style: TextStyle(fontSize: 10, color: Colors.grey[600])),
+            if (trust != null) ...[
+              const SizedBox(height: 6),
+              TrustFactorBar(trust: trust),
+            ],
             const Spacer(),
             Container(
               padding:

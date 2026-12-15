@@ -13,11 +13,7 @@ from typing import List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
-from controllers.blood_compatibility import (
-    compatible_donor_groups,
-    is_donor_compatible,
-    normalize_blood_group,
-)
+from controllers.blood_compatibility import normalize_blood_group
 from models.donor import DonorProfile
 from models.match import DonorMatchResponse
 from models.request import BloodRequest
@@ -127,7 +123,15 @@ def withdraw_donor_matches(db: Session, donor_user_id: int, include_accepted: bo
             .filter(BloodRequest.request_id == match.request_id)
             .first()
         )
-        if req and req.status == "Fulfilled":
+        # Imported here: matching_service imports this module.
+        from controllers.matching_service import count_secured_matches
+
+        db.flush()
+        if (
+            req
+            and req.status == "Fulfilled"
+            and count_secured_matches(db, req.request_id) < req.units_required
+        ):
             req.status = "Pending"
             req.closed_at = None
             req.current_radius_km = 5.0
@@ -294,19 +298,19 @@ def process_matching_pipeline(
     searcher_user_id: Optional[int] = None,
 ) -> list:
     """
-    Find compatible, eligible donors within search_radius kilometres.
-    Uses medically accurate ABO/Rh compatibility (not exact blood-type match).
+    Find eligible donors of every blood group within search_radius kilometres.
+    This decides who is ALERTED. Who may donate is decided separately by
+    is_donor_compatible when a donor accepts: others are replacement donors.
     """
     recipient_blood = normalize_blood_group(blood_group)
     if not recipient_blood:
         _dbg(f"ABORT: invalid recipient blood group {blood_group!r}")
         return []
 
-    donor_types = compatible_donor_groups(recipient_blood)
     _dbg("=" * 72)
     _dbg(
         f"PIPELINE START recipient={recipient_blood} "
-        f"compatible_donors={donor_types} radius={search_radius} km "
+        f"radius={search_radius} km "
         f"searcher_user_id={searcher_user_id}"
     )
 
@@ -364,11 +368,6 @@ def process_matching_pipeline(
         reasons: List[str] = []
         if user.user_id in exclude:
             reasons.append("SELF-EXCLUDED (request owner)")
-        if not is_donor_compatible(donor.blood_group, recipient_blood):
-            reasons.append(
-                f"blood incompatible (donor={donor.blood_group!r}, "
-                f"recipient={recipient_blood!r}, need one of {donor_types})"
-            )
         if not _availability_is_active(donor.availability_status):
             reasons.append(f"availability={donor.availability_status!r} (need Active)")
         if donor_coords is None:
@@ -384,13 +383,12 @@ def process_matching_pipeline(
         verdict = "✓ ELIGIBLE" if not reasons else "✗ " + "; ".join(reasons)
         _dbg(f"  donor user_id={user.user_id} name={user.full_name!r} → {verdict}")
 
-    # ── SQL bbox + blood pre-filter ───────────────────────────────────────────
+    # ── SQL bbox pre-filter ───────────────────────────────────────────
     try:
         query = (
             db.query(DonorProfile, User)
             .join(User, DonorProfile.user_id == User.user_id)
             .filter(
-                DonorProfile.blood_group.in_(donor_types),
                 DonorProfile.gps_latitude.isnot(None),
                 DonorProfile.gps_longitude.isnot(None),
                 DonorProfile.gps_latitude >= min_lat,
@@ -405,14 +403,13 @@ def process_matching_pipeline(
             (d, u)
             for d, u in query.all()
             if _availability_is_active(d.availability_status)
-            and is_donor_compatible(d.blood_group, recipient_blood)
         ]
     except Exception as exc:
         _dbg(f"FATAL: bbox SQL query failed — {exc}")
         traceback.print_exc()
         return []
 
-    _dbg(f"After SQL bbox+blood filter: {len(candidate_pool)} candidate(s)")
+    _dbg(f"After SQL bbox filter: {len(candidate_pool)} candidate(s)")
 
     matched_cohort: List[dict] = []
     for donor, user in candidate_pool:

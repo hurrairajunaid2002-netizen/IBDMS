@@ -82,6 +82,29 @@ class DonorContactBlock extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(10),
+          margin: const EdgeInsets.only(bottom: 8),
+          decoration: BoxDecoration(
+            color: authorized['exchange'] == true
+                ? Colors.orange[50]
+                : Colors.blue[50],
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            authorized['exchange'] == true
+                ? 'Replacement (exchange) donation. This donor\'s blood must not '
+                    'be transfused to this patient. Meet at a blood bank, which '
+                    'decides on the exchange. Confirm with them before travelling.'
+                : 'The blood bank must confirm compatibility and crossmatch '
+                    'before any transfusion.',
+            style: TextStyle(
+                fontSize: 12,
+                color: authorized['exchange'] == true
+                    ? Colors.orange[900]
+                    : Colors.blue[900]),
+          ),
+        ),
         if (name != null && name.isNotEmpty)
           _line(Icons.person, name),
         if (distanceKm != null)

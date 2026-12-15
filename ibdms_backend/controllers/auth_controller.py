@@ -15,6 +15,7 @@ import jwt
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 
+from schemas.phone import has_valid_mobile
 from models.user import User
 from models.donor import DonorProfile
 from controllers.matching_engine import sync_age_lock
@@ -154,7 +155,9 @@ def authenticate_user(db: Session, email: str, plain_password: str) -> Optional[
         return None
     if not pwd_context.verify(plain_password, user.password_hash):
         return None
-    return _token_response(user)
+    # An account saved with a bad number must correct it before going on.
+    needs_profile = user.role != "Administrator" and not has_valid_mobile(user.phone_number)
+    return _token_response(user, needs_profile=needs_profile)
 
 
 # ── Google Sign-In ────────────────────────────────────────────────────────────
@@ -219,7 +222,7 @@ def google_signin(db: Session, id_token_str: str) -> dict:
             user.google_id = google_id
             db.commit()
 
-    needs_profile = not user.phone_number or not user.blood_group
+    needs_profile = not has_valid_mobile(user.phone_number) or not user.blood_group
     return _token_response(user, needs_profile=needs_profile)
 
 
@@ -275,7 +278,7 @@ def google_signin_web(db: Session, access_token_str: str) -> dict:
             user.google_id = google_id
             db.commit()
 
-    needs_profile = not user.phone_number or not user.blood_group
+    needs_profile = not has_valid_mobile(user.phone_number) or not user.blood_group
     return _token_response(user, needs_profile=needs_profile)
 
 

@@ -54,6 +54,10 @@ def cors_origins() -> list[str]:
     }
     if NGROK_BASE_URL:
         origins.add(NGROK_BASE_URL)
+    # Comma-separated addresses of a hosted web app.
+    for origin in os.getenv("EXTRA_CORS_ORIGINS", "").split(","):
+        if origin.strip():
+            origins.add(origin.strip().rstrip("/"))
     return sorted(origins)
 
 

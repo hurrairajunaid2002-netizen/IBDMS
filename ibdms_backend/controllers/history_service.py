@@ -2,6 +2,7 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
+from controllers.certificate_service import schedule_certificate
 from controllers.matching_engine import withdraw_donor_matches
 from controllers.trust_service import (
     VERIFIED_BY_CODE,
@@ -45,6 +46,8 @@ def record_completed_donation(
         db.add(row)
         db.flush()  # so the Trust Factor snapshot includes this donation
         snapshot_score(db, row)
+        # The donor's certificate of appreciation is issued 8-9 hours from now.
+        schedule_certificate(db, row, match.donor_user_id)
 
     if not db.query(RecipientReceiptHistory).filter_by(match_id=match.match_id).first():
         db.add(

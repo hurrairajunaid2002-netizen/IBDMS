@@ -479,30 +479,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
             ),
       body: Column(
         children: [
-          if (widget.embedInShell)
-            Container(
-              width: double.infinity,
-              color: const Color(0xFFB71C1C),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Row(
-                children: [
-                  const Icon(Icons.smart_toy_outlined,
-                      size: 18, color: Colors.white),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'AI Health Assistant',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 15,
-                      ),
-                    ),
-                  ),
-                  ..._headerActions(),
-                ],
-              ),
-            ),
+          if (widget.embedInShell) _buildWebHeader(),
           // Assessment progress bar
           if (_assessmentActive) _buildProgressBar(),
 
@@ -525,33 +502,37 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
             )),
           ),
 
-          // Quick-reply chips (idle mode only)
-          if (!_assessmentActive && !_botTyping)
-            _buildQuickReplies(),
+          if (widget.embedInShell)
+            _buildWebComposer()
+          else ...[
+            // Quick-reply chips (idle mode only)
+            if (!_assessmentActive && !_botTyping)
+              _buildQuickReplies(),
 
-          // Start eligibility button
-          if (!_assessmentActive)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-              child: OutlinedButton.icon(
-                onPressed: _startAssessment,
-                icon: const Icon(Icons.checklist_outlined,
-                    color: Color(0xFFB71C1C), size: 18),
-                label: const Text('Start Eligibility Check',
-                    style: TextStyle(
-                        color: Color(0xFFB71C1C),
-                        fontWeight: FontWeight.w600)),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(44),
-                  side: const BorderSide(color: Color(0xFFB71C1C)),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10)),
+            // Start eligibility button
+            if (!_assessmentActive)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                child: OutlinedButton.icon(
+                  onPressed: _startAssessment,
+                  icon: const Icon(Icons.checklist_outlined,
+                      color: Color(0xFFB71C1C), size: 18),
+                  label: const Text('Start Eligibility Check',
+                      style: TextStyle(
+                          color: Color(0xFFB71C1C),
+                          fontWeight: FontWeight.w600)),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                    side: const BorderSide(color: Color(0xFFB71C1C)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                  ),
                 ),
               ),
-            ),
 
-          // Input bar
-          _buildInputBar(),
+            // Input bar
+            _buildInputBar(),
+          ],
         ],
       ),
     );
@@ -694,6 +675,221 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     );
   }
 
+  // ── Website layout ────────────────────────────────────────────────────────
+
+  static const _webColumn = 760.0;
+
+  /// Clean white title row with the chat actions on the right.
+  Widget _buildWebHeader() {
+    return LayoutBuilder(builder: (context, box) {
+      final narrow = box.maxWidth < 560;
+      return Container(
+        padding: EdgeInsets.symmetric(
+            horizontal: narrow ? 14 : 24, vertical: 12),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: const Color(0xFFB71C1C),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.smart_toy_outlined,
+                  size: 22, color: Colors.white),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('AI Health Assistant',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F172A))),
+                  SizedBox(height: 2),
+                  Text('Ask about donation, your requests and eligibility',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            if (narrow) ...[
+              IconButton.outlined(
+                tooltip: 'New chat',
+                onPressed: _confirmNewChat,
+                icon: const Icon(Icons.add_comment_outlined, size: 18),
+              ),
+              const SizedBox(width: 4),
+              IconButton.outlined(
+                tooltip: 'Delete chat',
+                onPressed: _deleteHistory,
+                icon: const Icon(Icons.delete_outline, size: 18),
+              ),
+            ] else ...[
+              OutlinedButton.icon(
+                onPressed: _confirmNewChat,
+                icon: const Icon(Icons.add_comment_outlined, size: 17),
+                label: const Text('New chat'),
+                style: _webHeaderButton(),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _deleteHistory,
+                icon: const Icon(Icons.delete_outline, size: 17),
+                label: const Text('Clear'),
+                style: _webHeaderButton(),
+              ),
+            ],
+          ],
+        ),
+      );
+    });
+  }
+
+  ButtonStyle _webHeaderButton() => OutlinedButton.styleFrom(
+        foregroundColor: const Color(0xFF334155),
+        side: const BorderSide(color: Color(0xFFE2E8F0)),
+        minimumSize: const Size(0, 38),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      );
+
+  /// Suggestions, the eligibility check and the message box, in one column
+  /// that lines up with the conversation above it.
+  Widget _buildWebComposer() {
+    final topics = {for (final (label, icon) in _quickReplies) label: icon};
+    final labels = (_suggestions.isEmpty ? topics.keys.toList() : _suggestions)
+        .take(MediaQuery.sizeOf(context).width < 700 ? 3 : 4)
+        .toList();
+    final showChips = !_assessmentActive && !_botTyping;
+    return Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: _webColumn),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (showChips || !_assessmentActive) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (!_assessmentActive)
+                      ActionChip(
+                        avatar: const Icon(Icons.checklist_outlined,
+                            size: 16, color: Color(0xFFB71C1C)),
+                        label: const Text('Start eligibility check',
+                            style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFB71C1C))),
+                        onPressed: _startAssessment,
+                        backgroundColor: const Color(0xFFFEF2F2),
+                        side: const BorderSide(color: Color(0xFFFECACA)),
+                        shape: const StadiumBorder(),
+                      ),
+                    if (showChips)
+                      for (final l in labels)
+                        ActionChip(
+                          label: Text(l, style: const TextStyle(fontSize: 12.5)),
+                          onPressed: () {
+                            _addUser(l);
+                            _queryBackend(l);
+                          },
+                          backgroundColor: Colors.white,
+                          side: const BorderSide(color: Color(0xFFE2E8F0)),
+                          shape: const StadiumBorder(),
+                        ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+              _buildWebInput(),
+              const SizedBox(height: 8),
+              const Text(
+                'IBDMS Assistant shares general information, not medical advice.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWebInput() {
+    OutlineInputBorder border(Color c, [double w = 1]) => OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: c, width: w),
+        );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _input,
+            focusNode: _inputFocus,
+            style: const TextStyle(fontSize: 14.5, color: Color(0xFF0F172A)),
+            decoration: InputDecoration(
+              hintText: _assessmentActive
+                  ? 'Type your answer (yes / no / number)…'
+                  : 'Message IBDMS Assistant…',
+              hintStyle:
+                  const TextStyle(fontSize: 14, color: Color(0xFF94A3B8)),
+              filled: true,
+              fillColor: const Color(0xFFF8FAFC),
+              border: border(const Color(0xFFE2E8F0)),
+              enabledBorder: border(const Color(0xFFE2E8F0)),
+              focusedBorder: border(const Color(0xFFB71C1C), 1.6),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              isDense: true,
+            ),
+            textInputAction: TextInputAction.send,
+            onSubmitted: _handleUserInput,
+            maxLines: null,
+          ),
+        ),
+        const SizedBox(width: 10),
+        SizedBox(
+          width: 48,
+          height: 48,
+          child: IconButton.filled(
+            tooltip: 'Send',
+            onPressed: () => _handleUserInput(_input.text),
+            style: IconButton.styleFrom(
+              backgroundColor: const Color(0xFFB71C1C),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+            ),
+            icon: const Icon(Icons.send_rounded, size: 20),
+          ),
+        ),
+      ],
+    );
+  }
+
   // ── Messages ──────────────────────────────────────────────────────────────
 
   Widget _avatar() => Container(
@@ -729,43 +925,64 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
         ),
       );
     }
+    final web = widget.embedInShell;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _avatar(),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFE5E7EB)),
-                  ),
-                  child: SelectionArea(child: ChatMarkdown(msg.text)),
-                ),
-                if (!msg.isIntro)
-                  IconButton(
-                    tooltip: 'Copy',
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(Icons.copy_outlined,
-                        size: 15, color: Colors.grey[500]),
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: msg.text));
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                          content: Text('Copied to clipboard.')));
-                    },
-                  ),
-              ],
+          // Website: a reply is a comfortable reading width, not full width.
+          Flexible(
+            fit: web ? FlexFit.loose : FlexFit.tight,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                  maxWidth: web ? 680 : double.infinity),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _botBubbleBody(msg, web),
+                ],
+              ),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _botBubbleBody(_ChatMessage msg, bool web) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: web ? null : double.infinity,
+          padding: EdgeInsets.all(web ? 16 : 14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: web
+                ? const BorderRadius.only(
+                    topLeft: Radius.circular(4),
+                    topRight: Radius.circular(16),
+                    bottomLeft: Radius.circular(16),
+                    bottomRight: Radius.circular(16))
+                : BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE5E7EB)),
+          ),
+          child: SelectionArea(child: ChatMarkdown(msg.text)),
+        ),
+        if (!msg.isIntro)
+          IconButton(
+            tooltip: 'Copy',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.copy_outlined, size: 15, color: Colors.grey[500]),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: msg.text));
+              ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Copied to clipboard.')));
+            },
+          ),
+      ],
     );
   }
 

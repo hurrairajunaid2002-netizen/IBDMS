@@ -703,6 +703,11 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     );
   }
 
+  /// True on the website's desktop/tablet shell, where the floating chat
+  /// button sits in the map's bottom-right corner (phones have no such button).
+  bool _chatButtonSharesCorner(BuildContext context) =>
+      widget.embedInShell && MediaQuery.sizeOf(context).width >= 700;
+
   void _showInfoDialog() => showDialog(
         context: context,
         builder: (_) => AlertDialog(
@@ -724,16 +729,31 @@ class _EmergencyScreenState extends State<EmergencyScreen>
 
   // ── Filter bar ────────────────────────────────────────────────────────────
 
-  Widget _buildFilterBar() {
+  Widget _buildFilterBar() =>
+      widget.embedInShell ? _buildWebFilterBar() : _buildAppFilterBar();
+
+  // Mobile app: unchanged layout (chips on the left, search on the right).
+  Widget _buildAppFilterBar() {
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: Row(
         children: [
-          _infoChip('Blood Type', _selectedBloodGroup, Colors.red.shade700),
-          const SizedBox(width: 8),
-          _infoChip('Urgency', _selectedUrgency, _urgencyColor(_selectedUrgency)),
-          const Spacer(),
+          // The chips share the space left of the button; Expanded keeps them
+          // at the left edge and stops a long value from overflowing.
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                    child: _infoChip('Blood Type', _selectedBloodGroup,
+                        Colors.red.shade700)),
+                const SizedBox(width: 8),
+                Flexible(
+                    child: _infoChip('Urgency', _selectedUrgency,
+                        _urgencyColor(_selectedUrgency))),
+              ],
+            ),
+          ),
           SizedBox(
             height: 40,
             child: ElevatedButton.icon(
@@ -768,6 +788,111 @@ class _EmergencyScreenState extends State<EmergencyScreen>
     );
   }
 
+  // Website: a toolbar - what you are searching for on the left, the actions
+  // grouped together on the right.
+  Widget _buildWebFilterBar() {
+    final busy = _isSearching || _gpsLoading;
+    return LayoutBuilder(builder: (context, box) {
+      final compact = box.maxWidth < 560;
+      return Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+        ),
+        padding: EdgeInsets.symmetric(
+            horizontal: compact ? 12 : 20, vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  _webFilterPill(Icons.bloodtype_outlined, 'Blood type',
+                      _selectedBloodGroup, Colors.red.shade700),
+                  _webFilterPill(Icons.priority_high_rounded, 'Urgency',
+                      _selectedUrgency, _urgencyColor(_selectedUrgency)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            if (compact)
+              IconButton.outlined(
+                tooltip: 'Search options',
+                onPressed: _isSearching ? null : _showConfigSheet,
+                icon: const Icon(Icons.tune, size: 20),
+              )
+            else
+              OutlinedButton.icon(
+                onPressed: _isSearching ? null : _showConfigSheet,
+                icon: const Icon(Icons.tune, size: 18),
+                label: const Text('Options'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF334155),
+                  side: const BorderSide(color: Color(0xFFE2E8F0)),
+                  minimumSize: const Size(0, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              onPressed: busy ? null : _startSearch,
+              icon: _isSearching
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.search, size: 20),
+              label: Text(_isSearching ? 'Searching…' : 'Search donors'),
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size(0, 44),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 22),
+                textStyle: const TextStyle(
+                    fontSize: 14.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  Widget _webFilterPill(
+          IconData icon, String label, String value, Color color) =>
+      Material(
+        color: color.withAlpha(18),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: color.withAlpha(90)),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: _isSearching ? null : _showConfigSheet,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 16, color: color),
+                const SizedBox(width: 6),
+                Text('$label: ',
+                    style: const TextStyle(
+                        fontSize: 12.5, color: Color(0xFF64748B))),
+                Text(value,
+                    style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: color)),
+              ],
+            ),
+          ),
+        ),
+      );
+
   Widget _infoChip(String label, String value, Color color) => GestureDetector(
         onTap: _isSearching ? null : _showConfigSheet,
         child: Column(
@@ -785,6 +910,8 @@ class _EmergencyScreenState extends State<EmergencyScreen>
                 border: Border.all(color: color.withAlpha(100)),
               ),
               child: Text(value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                       color: color,
                       fontWeight: FontWeight.bold,
@@ -1091,8 +1218,10 @@ class _EmergencyScreenState extends State<EmergencyScreen>
 
         // ── My Location FAB ───────────────────────────────────────────────
         Positioned(
-          right: 16,
-          bottom: 24,
+          // Website: the floating chat button owns the bottom-right corner, so
+          // the location button stacks above it, centred on the same line.
+          right: _chatButtonSharesCorner(context) ? 4 : 16,
+          bottom: _chatButtonSharesCorner(context) ? 84 : 24,
           child: MyLocationFab(
             mapController: _mapController,
             mapReady: _mapReady,

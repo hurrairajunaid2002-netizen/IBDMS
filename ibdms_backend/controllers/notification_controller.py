@@ -107,6 +107,8 @@ def _build_message(
     subject: str,
     html_body: str,
     text_body: Optional[str] = None,
+    attachments: Optional[list] = None,
+    inline_images: Optional[dict] = None,
 ) -> MIMEMultipart:
     """
     Build a deliverability-friendly MIME message.
@@ -116,7 +118,10 @@ def _build_message(
       - Both text/plain and text/html parts are included
       - Subjects avoid spam triggers (URGENT, emojis, ALL CAPS)
     """
-    msg = MIMEMultipart("alternative")
+    # With attachments / inline images the body is nested:
+    #   mixed( related( alternative(plain, html), images... ), files... )
+    nested = bool(attachments or inline_images)
+    msg = MIMEMultipart("mixed" if nested else "alternative")
     msg["Subject"] = subject
     msg["From"] = formataddr((SMTP_FROM_NAME, SMTP_USER))
     msg["To"] = to
@@ -129,8 +134,29 @@ def _build_message(
 
     plain = text_body or _html_to_plain(html_body)
     # RFC 2046: plain part first, then HTML.
-    msg.attach(MIMEText(plain, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    if not nested:
+        msg.attach(MIMEText(plain, "plain", "utf-8"))
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+        return msg
+
+    from email.mime.application import MIMEApplication
+    from email.mime.image import MIMEImage
+
+    related = MIMEMultipart("related")
+    alternative = MIMEMultipart("alternative")
+    alternative.attach(MIMEText(plain, "plain", "utf-8"))
+    alternative.attach(MIMEText(html_body, "html", "utf-8"))
+    related.attach(alternative)
+    for cid, (data, subtype) in (inline_images or {}).items():
+        image = MIMEImage(data, _subtype=subtype)
+        image.add_header("Content-ID", f"<{cid}>")
+        image.add_header("Content-Disposition", "inline", filename=f"{cid}.{subtype}")
+        related.attach(image)
+    msg.attach(related)
+    for filename, data, subtype in attachments or []:
+        part = MIMEApplication(data, _subtype=subtype)
+        part.add_header("Content-Disposition", "attachment", filename=filename)
+        msg.attach(part)
     return msg
 
 
@@ -189,6 +215,7 @@ def _send_via_brevo(
     html_body: str,
     text_body: Optional[str],
     attempts: int,
+    attachments: Optional[list] = None,
 ) -> bool:
     payload = {
         "sender": {"name": SMTP_FROM_NAME, "email": SMTP_USER},
@@ -198,6 +225,13 @@ def _send_via_brevo(
         "htmlContent": html_body,
         "textContent": text_body or _html_to_plain(html_body),
     }
+    if attachments:
+        import base64
+
+        payload["attachment"] = [
+            {"name": name, "content": base64.b64encode(data).decode("ascii")}
+            for name, data, _subtype in attachments
+        ]
     for attempt in range(1, attempts + 1):
         try:
             res = httpx.post(
@@ -222,16 +256,28 @@ def _send_email_sync(
     html_body: str,
     text_body: Optional[str] = None,
     attempts: int = 3,
+    attachments: Optional[list] = None,
+    inline_images: Optional[dict] = None,
 ) -> bool:
-    """Blocking send with retries. True once the mail service accepts it."""
+    """
+    Blocking send with retries. True once the mail service accepts it.
+
+    `attachments` is a list of (filename, bytes, subtype) such as
+    ("a.pdf", data, "pdf"); `inline_images` maps a Content-ID to
+    (bytes, "png") for <img src="cid:...">.  Brevo's API has no CID support,
+    so inline images are only sent over SMTP.
+    """
     if not _smtp_configured():
         _log_email("SKIPPED (SMTP not configured)", to, subject)
         return False
     if BREVO_API_KEY:
-        return _send_via_brevo(to, subject, html_body, text_body, attempts)
+        return _send_via_brevo(to, subject, html_body, text_body, attempts, attachments)
     for attempt in range(1, attempts + 1):
         try:
-            msg = _build_message(to, subject, html_body, text_body=text_body)
+            msg = _build_message(
+                to, subject, html_body, text_body=text_body,
+                attachments=attachments, inline_images=inline_images,
+            )
             with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as server:
                 server.ehlo()
                 server.starttls()

@@ -10,12 +10,9 @@ import 'web_app_shell.dart';
 import 'admin_dashboard_screen.dart';
 import 'widgets/admin_gateway_sheet.dart';
 import 'complete_profile_screen.dart';
-import 'forgot_password_screen.dart';
+import 'web_forgot_password_screen.dart';
 
-const _red = Color(0xFFDC2626);
-const _redDark = Color(0xFFB91C1C);
 const _slate900 = Color(0xFF0F172A);
-const _slate700 = Color(0xFF334155);
 const _slate500 = Color(0xFF64748B);
 const _slate100 = Color(0xFFF1F5F9);
 
@@ -164,6 +161,8 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
       if (mounted) setState(() => _googleLoading = false);
     }
   }
+
+  void _togglePass() => setState(() => _obscurePass = !_obscurePass);
 
   @override
   Widget build(BuildContext context) {
@@ -346,12 +345,14 @@ class _LoginForm extends StatelessWidget {
           ),
           SizedBox(height: compact ? 14 : 32),
 
-          // Email
-          _WebField(
+          AuthField(
             label: 'Email address',
+            hint: 'you@example.com',
             controller: state._emailCtrl,
             icon: Icons.email_outlined,
             keyboardType: TextInputType.emailAddress,
+            textInputAction: TextInputAction.next,
+            autofillHints: const [AutofillHints.email],
             validator: (v) {
               if (v == null || v.trim().isEmpty) return 'Email is required';
               if (!_emailRe.hasMatch(v.trim())) return 'Enter a valid email';
@@ -359,15 +360,17 @@ class _LoginForm extends StatelessWidget {
             },
           ),
           const SizedBox(height: 16),
-
-          // Password
-          _WebField(
+          AuthField(
             label: 'Password',
+            hint: 'Enter your password',
             controller: state._passCtrl,
             icon: Icons.lock_outline,
             obscureText: state._obscurePass,
-            onToggleObscure: () => state.setState(() => state._obscurePass = !state._obscurePass),
-            validator: (v) => (v == null || v.length < 6) ? 'Min 6 characters' : null,
+            onToggleObscure: state._togglePass,
+            textInputAction: TextInputAction.done,
+            autofillHints: const [AutofillHints.password],
+            validator: (v) =>
+                (v == null || v.length < 6) ? 'Min 6 characters' : null,
             onSubmit: (_) => state._login(),
           ),
 
@@ -376,85 +379,34 @@ class _LoginForm extends StatelessWidget {
             alignment: Alignment.centerRight,
             child: TextButton(
               onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const ForgotPasswordScreen())),
-              style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 4)),
+                  MaterialPageRoute(builder: (_) => const WebForgotPasswordScreen())),
+              style: TextButton.styleFrom(
+                  foregroundColor: authRed,
+                  padding: const EdgeInsets.symmetric(vertical: 4)),
               child: const Text('Forgot password?',
-                  style: TextStyle(fontSize: 13, color: _red, fontWeight: FontWeight.w500)),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
             ),
           ),
           const SizedBox(height: 4),
 
-          // Error
           if (state._error != null) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFF1F2),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFFECACA)),
-              ),
-              child: Row(children: [
-                const Icon(Icons.error_outline, color: _red, size: 16),
-                const SizedBox(width: 8),
-                Expanded(child: Text(state._error!,
-                    style: const TextStyle(fontSize: 13, color: _redDark))),
-              ]),
-            ),
+            AuthNotice(state._error!),
             const SizedBox(height: 12),
           ],
 
-          // Login button
-          SizedBox(
-            height: 50,
-            child: ElevatedButton(
-              onPressed: state._loading ? null : state._login,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _red, foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                elevation: 0,
-              ),
-              child: state._loading
-                  ? const SizedBox(width: 20, height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Text('Sign In', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-            ),
+          AuthPrimaryButton(
+            label: 'Sign In',
+            loading: state._loading,
+            onPressed: state._login,
           ),
           SizedBox(height: compact ? 12 : 20),
-
-          // Divider
-          Row(children: [
-            const Expanded(child: Divider()),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Text('or continue with', style: TextStyle(fontSize: 12, color: _slate500)),
-            ),
-            const Expanded(child: Divider()),
-          ]),
+          const AuthDivider('or continue with'),
           SizedBox(height: compact ? 12 : 20),
-
-          // Google Sign-In
-          SizedBox(
-            height: 50,
-            child: OutlinedButton(
-              onPressed: state._googleLoading ? null : state._googleSignIn,
-              style: OutlinedButton.styleFrom(
-                side: const BorderSide(color: Color(0xFFE2E8F0)),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                foregroundColor: _slate700,
-              ),
-              child: state._googleLoading
-                  ? const SizedBox(width: 20, height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      _GoogleIcon(),
-                      const SizedBox(width: 10),
-                      const Flexible(
-                        child: Text('Continue with Google',
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                      ),
-                    ]),
-            ),
+          AuthOutlinedButton(
+            label: 'Continue with Google',
+            loading: state._googleLoading,
+            onPressed: state._googleSignIn,
+            leading: const GoogleMark(size: 18),
           ),
           const SizedBox(height: 12),
           TextButton.icon(
@@ -468,106 +420,6 @@ class _LoginForm extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _GoogleIcon extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 18, height: 18,
-      child: CustomPaint(painter: _GoogleLogoPainter()),
-    );
-  }
-}
-
-class _GoogleLogoPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final r = size.width / 2;
-    final center = Offset(r, r);
-    canvas.drawCircle(center, r, Paint()..color = const Color(0xFFEA4335));
-    canvas.drawArc(Rect.fromCircle(center: center, radius: r),
-        -1.05, 2.1, true, Paint()..color = const Color(0xFF4285F4));
-    canvas.drawArc(Rect.fromCircle(center: center, radius: r),
-        1.05, 2.1, true, Paint()..color = const Color(0xFF34A853));
-    canvas.drawArc(Rect.fromCircle(center: center, radius: r),
-        3.15, 2.1, true, Paint()..color = const Color(0xFFFBBC05));
-    canvas.drawCircle(center, r * 0.55, Paint()..color = Colors.white);
-    final paint = Paint()..color = const Color(0xFF4285F4);
-    canvas.drawRect(Rect.fromLTWH(r, r - r * 0.15, r, r * 0.3), paint);
-  }
-
-  @override
-  bool shouldRepaint(_) => false;
-}
-
-// ── Shared web text field ─────────────────────────────────────────────────────
-
-class _WebField extends StatelessWidget {
-  final String label;
-  final TextEditingController controller;
-  final IconData icon;
-  final bool obscureText;
-  final TextInputType? keyboardType;
-  final String? Function(String?)? validator;
-  final VoidCallback? onToggleObscure;
-  final void Function(String)? onSubmit;
-
-  const _WebField({
-    required this.label,
-    required this.controller,
-    required this.icon,
-    this.obscureText = false,
-    this.keyboardType,
-    this.validator,
-    this.onToggleObscure,
-    this.onSubmit,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _slate700)),
-        const SizedBox(height: 6),
-        TextFormField(
-          controller: controller,
-          obscureText: obscureText,
-          keyboardType: keyboardType,
-          onFieldSubmitted: onSubmit,
-          validator: validator,
-          style: const TextStyle(fontSize: 14, color: _slate900),
-          decoration: InputDecoration(
-            prefixIcon: Icon(icon, size: 18, color: _slate500),
-            suffixIcon: onToggleObscure != null
-                ? IconButton(
-                    icon: Icon(obscureText ? Icons.visibility_off : Icons.visibility,
-                        size: 18, color: _slate500),
-                    onPressed: onToggleObscure,
-                  )
-                : null,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: const BorderSide(color: _red, width: 1.5),
-            ),
-            filled: true,
-            fillColor: const Color(0xFFFAFAFA),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          ),
-        ),
-      ],
     );
   }
 }

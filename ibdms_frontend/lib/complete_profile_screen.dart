@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'widgets/responsive.dart';
 import 'package:http/http.dart' as http;
 import 'api_config.dart';
 import 'utils/eligibility_answers.dart';
@@ -148,8 +150,10 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
         ),
         body: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Form(
+            padding: EdgeInsets.all(kIsWeb ? Responsive.pagePadding(context) : 24),
+            child: MaxWidth(
+              maxWidth: kIsWeb ? 520 : double.infinity,
+              child: Form(
               key: _formKey,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -273,6 +277,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                   ),
                 ],
               ),
+            ),
             ),
           ),
         ),

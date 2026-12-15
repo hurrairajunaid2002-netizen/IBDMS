@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'widgets/responsive.dart';
 import 'package:http/http.dart' as http;
 
 import 'api_config.dart';
@@ -148,8 +150,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
       appBar:
           widget.embedInShell ? null : AppBar(title: const Text('My Profile')),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
+        padding: EdgeInsets.all(kIsWeb ? Responsive.pagePadding(context) : 16),
+        child: MaxWidth(
+          maxWidth: kIsWeb ? 720 : double.infinity,
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // ── Identity card ─────────────────────────────────────────────
@@ -277,6 +281,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
             ),
             const SizedBox(height: 20),
           ],
+        ),
         ),
       ),
     );

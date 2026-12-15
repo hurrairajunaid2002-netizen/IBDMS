@@ -96,9 +96,9 @@ class _WebAppShellState extends State<WebAppShell> {
 
   List<_NavItem> _buildNavItems() {
     final items = [
-      _NavItem(0, Icons.emergency_outlined, Icons.emergency, 'Emergency', 'Request Blood'),
+      _NavItem(0, Icons.bloodtype_outlined, Icons.bloodtype, 'Emergency', 'Request Blood'),
       _NavItem(1, Icons.smart_toy_outlined, Icons.smart_toy, 'AI Chatbot', 'Ask Anything'),
-      _NavItem(2, Icons.notifications_outlined, Icons.notifications, 'Alerts', 'Active Requests'),
+      _NavItem(2, Icons.notifications_active_outlined, Icons.notifications_active, 'Alerts', 'Active Requests'),
       _NavItem(3, Icons.person_outline, Icons.person, 'Profile', 'My Account'),
     ];
     return items;
@@ -147,7 +147,7 @@ class _WebAppShellState extends State<WebAppShell> {
         ],
       );
 
-  Widget _buildMainPanel({VoidCallback? onOpenDrawer}) {
+  Widget _buildMainPanel({VoidCallback? onOpenDrawer, bool phone = false}) {
     return Column(
       children: [
         _TopBar(
@@ -168,7 +168,9 @@ class _WebAppShellState extends State<WebAppShell> {
         ),
         Expanded(
           child: Container(
-            margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            margin: phone
+                ? const EdgeInsets.fromLTRB(8, 0, 8, 8)
+                : const EdgeInsets.fromLTRB(16, 0, 16, 16),
             decoration: BoxDecoration(
               color: _white,
               borderRadius: BorderRadius.circular(16),
@@ -188,7 +190,8 @@ class _WebAppShellState extends State<WebAppShell> {
     );
   }
 
-  Widget _buildWorkspace({required bool useDrawer}) {
+  Widget _buildWorkspace({required bool useDrawer, bool phone = false}) {
+    if (phone) return _buildMainPanel(phone: true);
     if (useDrawer) {
       return _buildMainPanel(
         onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
@@ -236,11 +239,21 @@ class _WebAppShellState extends State<WebAppShell> {
   Widget _buildShell() {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final useDrawer = constraints.maxWidth < 900;
+        // Phones get the same bottom tab bar as the mobile app; tablets keep
+        // the drawer; desktops the sidebar.
+        final phone = constraints.maxWidth < 700;
+        final useDrawer = constraints.maxWidth < 900 && !phone;
 
         return Scaffold(
           key: useDrawer ? _scaffoldKey : null,
           backgroundColor: _slate100,
+          bottomNavigationBar: phone && !_needsRoleSelection
+              ? _PhoneNavBar(
+                  items: _navItems,
+                  selectedIndex: _selectedIndex,
+                  onSelect: _selectTab,
+                )
+              : null,
           drawer: useDrawer
               ? Drawer(
                   width: 260,
@@ -269,7 +282,7 @@ class _WebAppShellState extends State<WebAppShell> {
             children: [
               AbsorbPointer(
                 absorbing: _needsRoleSelection,
-                child: _buildWorkspace(useDrawer: useDrawer),
+                child: _buildWorkspace(useDrawer: useDrawer, phone: phone),
               ),
               if (_needsRoleSelection)
                 RoleSelectionGate(
@@ -277,12 +290,88 @@ class _WebAppShellState extends State<WebAppShell> {
                   userName: widget.userName,
                   onComplete: _onRoleSelected,
                 )
-              else
+              else if (!phone && _selectedIndex != 1)
+                // The AI Chatbot tab already is the assistant, so the floating
+                // launcher would only cover its message box.
                 ChatWidgetOverlay(token: _token, bottomOffset: 24),
             ],
           ),
         );
       },
+    );
+  }
+}
+
+// ── Phone bottom tab bar (mirrors the mobile app's HomeHub) ──────────────────
+
+class _PhoneNavBar extends StatelessWidget {
+  final List<_NavItem> items;
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+  const _PhoneNavBar({
+    required this.items,
+    required this.selectedIndex,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const active = Color(0xFFB71C1C);
+    const inactive = Color(0xFF757575);
+    return Container(
+      decoration: BoxDecoration(
+        color: _white,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withAlpha(25),
+            blurRadius: 12,
+            offset: const Offset(0, -2),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 60,
+          child: Row(
+            children: [
+              for (final item in items)
+                Expanded(
+                  child: InkWell(
+                    onTap: () => onSelect(item.index),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          item.index == selectedIndex
+                              ? item.iconFilled
+                              : item.icon,
+                          size: 24,
+                          color:
+                              item.index == selectedIndex ? active : inactive,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          item.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: item.index == selectedIndex
+                                ? FontWeight.bold
+                                : FontWeight.normal,
+                            color:
+                                item.index == selectedIndex ? active : inactive,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

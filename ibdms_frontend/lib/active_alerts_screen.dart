@@ -759,20 +759,25 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(children: [
-                    Icon(_available ? Icons.circle : Icons.circle_outlined,
-                        size: 10, color: Colors.white),
-                    const SizedBox(width: 6),
-                    Text(
-                      _available
-                          ? 'I am Available to Donate'
-                          : 'Currently Unavailable',
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600),
-                    ),
-                  ]),
+                  Flexible(
+                    child: Row(children: [
+                      Icon(_available ? Icons.circle : Icons.circle_outlined,
+                          size: 10, color: Colors.white),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _available
+                              ? 'I am Available to Donate'
+                              : 'Currently Unavailable',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ]),
+                  ),
                   if (_available || _position != null)
                     Text(_position != null ? 'GPS Active' : 'Location off: no alerts',
                         style: TextStyle(
@@ -928,11 +933,15 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
     }
     return RefreshIndicator(
       onRefresh: _loadAlerts,
-      child: ListView.builder(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        itemCount: _alerts.length,
-        itemBuilder: (_, i) => _buildAlertCard(_alerts[i]),
-      ),
+      child: LayoutBuilder(builder: (_, box) {
+        // Keep cards a readable width on wide screens.
+        final side = box.maxWidth > 840 ? (box.maxWidth - 816) / 2 : 12.0;
+        return ListView.builder(
+          padding: EdgeInsets.symmetric(horizontal: side, vertical: 4),
+          itemCount: _alerts.length,
+          itemBuilder: (_, i) => _buildAlertCard(_alerts[i]),
+        );
+      }),
     );
   }
 
@@ -990,7 +999,7 @@ class _ActiveAlertsScreenState extends State<ActiveAlertsScreen>
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 3),
-                    Row(children: [
+                    Wrap(children: [
                       Text(
                         '$bloodGroup  •  $distance away  •  ',
                         style:

@@ -43,6 +43,7 @@ from models import (  # noqa: F401
     RecipientReceiptHistory,
     ChatConversation,
     ChatMessage,
+    DonationCertificate,
 )
 from routes import (
     auth_routes,
@@ -53,8 +54,10 @@ from routes import (
     admin_routes,
     ws_routes,
     recipient_routes,
+    certificate_routes,
 )
 from controllers.search_engine import start_escalation_worker
+from controllers.certificate_service import start_certificate_worker
 from controllers.notification_controller import init_notifications
 from controllers.ws_hub import hub
 import sys
@@ -96,6 +99,8 @@ app.include_router(donor_routes.router)
 app.include_router(admin_routes.router)
 app.include_router(recipient_routes.router)
 app.include_router(ws_routes.router)
+app.include_router(certificate_routes.router)
+app.include_router(certificate_routes.public_router)
 
 
 # ── Idempotent DB column migrations ──────────────────────────────────────────
@@ -401,6 +406,7 @@ async def on_startup() -> None:
     _backfill_trust_snapshots()
     _seed_admin()
     start_escalation_worker()
+    start_certificate_worker()
     init_notifications()
     await hub.start_drainer()
 
@@ -485,6 +491,16 @@ def health_check():
             "PUT  /api/admin/requests/{id}/override",
         ],
     }
+
+
+# ── Optional: serve the Flutter web build at /app (one tunnel for API + site) ─
+# Build with:  flutter build web --release --base-href /app/
+from pathlib import Path as _Path
+from fastapi.staticfiles import StaticFiles
+
+_WEB_BUILD = _Path(__file__).resolve().parent.parent / "ibdms_frontend" / "build" / "web"
+if (_WEB_BUILD / "index.html").exists():
+    app.mount("/app", StaticFiles(directory=_WEB_BUILD, html=True), name="web")
 
 
 if __name__ == "__main__":

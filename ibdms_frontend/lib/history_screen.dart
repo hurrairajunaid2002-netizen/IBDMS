@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'api_config.dart';
 import 'services/trust_sync.dart';
@@ -32,6 +33,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
   String? _error;
   Map<String, dynamic> _donor = {};
   Map<String, dynamic> _recipient = {};
+
+  /// Certificates of appreciation by donation id (see /api/certificates/mine).
+  Map<int, Map<String, dynamic>> _certs = {};
 
   @override
   void initState() {
@@ -122,6 +126,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       });
       TrustSync.publish(_donor['trust']); // keep the other screens in step
       _showRestrictionIfNew();
+      _loadCertificates();
     } catch (e) {
       debugPrint('History load failed: $e');
       if (!mounted) return;
@@ -136,6 +141,62 @@ class _HistoryScreenState extends State<HistoryScreen> {
             .showSnackBar(SnackBar(content: Text(message)));
       }
     }
+  }
+
+  /// Certificates are a bonus on this screen: if they cannot be loaded the
+  /// history still shows, just without the button.
+  Future<void> _loadCertificates() async {
+    if (widget.fetcher != null) return; // tests supply their own data
+    try {
+      final res = await http
+          .get(Uri.parse('${ApiConfig.baseUrl}/api/certificates/mine'),
+              headers: ApiConfig.authHeaders(widget.token))
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200 || !mounted) return;
+      final list = (jsonDecode(res.body)['certificates'] as List?) ?? const [];
+      setState(() {
+        _certs = {
+          for (final c in list.whereType<Map<String, dynamic>>())
+            if (c['donation_id'] is int) c['donation_id'] as int: c,
+        };
+      });
+    } catch (e) {
+      debugPrint('Certificates load failed: $e');
+    }
+  }
+
+  Future<void> _openCertificate(String url) async {
+    final ok = await launchUrl(Uri.parse(url),
+        mode: LaunchMode.externalApplication);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open the certificate.')));
+    }
+  }
+
+  /// "Certificate" button once issued, a short note while it is on its way.
+  Widget? _certificateAction(Object? donationId) {
+    final cert = _certs[donationId];
+    if (cert == null) return null;
+    final url = cert['download_url'];
+    if (cert['status'] == 'ISSUED' && url is String && url.isNotEmpty) {
+      return TextButton.icon(
+        onPressed: () => _openCertificate(url),
+        icon: const Icon(Icons.workspace_premium_outlined, size: 18),
+        label: const Text('Certificate'),
+        style: TextButton.styleFrom(
+          foregroundColor: const Color(0xFFB71C1C),
+          visualDensity: VisualDensity.compact,
+        ),
+      );
+    }
+    return Tooltip(
+      message: 'Your certificate of appreciation will be emailed to you '
+          'a few hours after your donation.',
+      child: Text('Certificate\nsoon',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 11, color: Colors.grey[600])),
+    );
   }
 
   bool _checkingRestriction = false;
@@ -245,6 +306,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               subtitle:
                                   '${d['donated_on']}${d['request_id'] != null ? ' · Request #${d['request_id']}' : ''}'
                                   '${_trustNote(d)}',
+                              trailing: _certificateAction(d['donation_id']),
                             ),
                         ],
                       ),
@@ -296,7 +358,8 @@ class _ServerError implements Exception {
 class _Entry {
   final String title;
   final String subtitle;
-  const _Entry({required this.title, required this.subtitle});
+  final Widget? trailing;
+  const _Entry({required this.title, required this.subtitle, this.trailing});
 }
 
 class _HistoryList extends StatelessWidget {
@@ -364,6 +427,7 @@ class _HistoryList extends StatelessWidget {
                 title: Text(e.title,
                     style: const TextStyle(fontWeight: FontWeight.w600)),
                 subtitle: Text(e.subtitle),
+                trailing: e.trailing,
               ),
             );
           },

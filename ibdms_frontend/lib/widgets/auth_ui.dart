@@ -4,6 +4,7 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 const authRed = Color(0xFFB71C1C);
 const authRedDark = Color(0xFF7F1212);
@@ -11,6 +12,9 @@ const authInk = Color(0xFF0F172A);
 const authMuted = Color(0xFF64748B);
 const authLine = Color(0xFFE2E8F0);
 const authFill = Color(0xFFF8FAFC);
+const authLabel = Color(0xFF334155);
+const authHint = Color(0xFF94A3B8);
+const authDanger = Color(0xFFEF4444);
 
 enum AuthMode { signIn, register }
 
@@ -103,6 +107,7 @@ class AuthPage extends StatelessWidget {
     this.onLogoLongPress,
     this.logo,
     this.fitToScreen = false,
+    this.topAligned = false,
   });
 
   final Widget child;
@@ -114,6 +119,10 @@ class AuthPage extends StatelessWidget {
 
   /// Fit the whole page on one screen instead of scrolling.
   final bool fitToScreen;
+
+  /// Website only: start the content at the top so the brand header always
+  /// sits on the red band instead of being centred below it.
+  final bool topAligned;
 
   @override
   Widget build(BuildContext context) {
@@ -174,9 +183,13 @@ class AuthPage extends StatelessWidget {
                         horizontal: 20, vertical: compact ? 10 : 20),
                     child: content,
                   )
-                : Center(
+                : Align(
+                    alignment:
+                        topAligned ? Alignment.topCenter : Alignment.center,
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(20),
+                      padding: topAligned
+                          ? const EdgeInsets.fromLTRB(20, 32, 20, 20)
+                          : const EdgeInsets.all(20),
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 460),
                         child: content,
@@ -430,3 +443,415 @@ Route<void> authRoute(Widget page) => PageRouteBuilder<void>(
       transitionsBuilder: (_, animation, _, child) =>
           FadeTransition(opacity: animation, child: child),
     );
+
+// ── Shared form building blocks ──────────────────────────────────────────────
+// Every authentication screen (sign in, register, forgot / reset password)
+// is built from these, so fields, notices and buttons look identical.
+
+OutlineInputBorder _authBorder(Color color, [double width = 1]) =>
+    OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: color, width: width),
+    );
+
+InputDecoration authDecoration({
+  required IconData icon,
+  String? hint,
+  String? helper,
+  Widget? suffix,
+}) =>
+    InputDecoration(
+      hintText: hint,
+      hintStyle: const TextStyle(fontSize: 14, color: authHint),
+      helperText: helper,
+      helperStyle: const TextStyle(fontSize: 12, color: authMuted),
+      errorStyle: const TextStyle(fontSize: 12, color: Color(0xFFB91C1C)),
+      counterText: '',
+      prefixIcon: Icon(icon, size: 20, color: authMuted),
+      suffixIcon: suffix,
+      filled: true,
+      fillColor: authFill,
+      isDense: false,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+      border: _authBorder(authLine),
+      enabledBorder: _authBorder(authLine),
+      disabledBorder: _authBorder(authLine),
+      focusedBorder: _authBorder(authRed, 1.6),
+      errorBorder: _authBorder(authDanger),
+      focusedErrorBorder: _authBorder(authDanger, 1.6),
+    );
+
+/// Label above the field, hint inside, icon at the left.
+class AuthLabel extends StatelessWidget {
+  const AuthLabel(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(text,
+            style: const TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w600, color: authLabel)),
+      );
+}
+
+class AuthField extends StatelessWidget {
+  const AuthField({
+    super.key,
+    required this.label,
+    required this.controller,
+    required this.icon,
+    this.hint,
+    this.helper,
+    this.obscureText = false,
+    this.onToggleObscure,
+    this.keyboardType,
+    this.textInputAction,
+    this.validator,
+    this.inputFormatters,
+    this.onSubmit,
+    this.maxLength,
+    this.autofillHints,
+    this.textStyle,
+    this.textAlign = TextAlign.start,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final IconData icon;
+  final String? hint;
+  final String? helper;
+  final bool obscureText;
+
+  /// Shows the show / hide password button when given.
+  final VoidCallback? onToggleObscure;
+  final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final String? Function(String?)? validator;
+  final List<TextInputFormatter>? inputFormatters;
+  final void Function(String)? onSubmit;
+  final int? maxLength;
+  final Iterable<String>? autofillHints;
+  final TextStyle? textStyle;
+  final TextAlign textAlign;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AuthLabel(label),
+        TextFormField(
+          controller: controller,
+          obscureText: obscureText,
+          keyboardType: keyboardType,
+          textInputAction: textInputAction,
+          validator: validator,
+          inputFormatters: inputFormatters,
+          onFieldSubmitted: onSubmit,
+          maxLength: maxLength,
+          autofillHints: autofillHints,
+          textAlign: textAlign,
+          style: textStyle ?? const TextStyle(fontSize: 14.5, color: authInk),
+          decoration: authDecoration(
+            icon: icon,
+            hint: hint,
+            helper: helper,
+            suffix: onToggleObscure == null
+                ? null
+                : IconButton(
+                    tooltip: obscureText ? 'Show password' : 'Hide password',
+                    icon: Icon(
+                        obscureText ? Icons.visibility_off : Icons.visibility,
+                        size: 20),
+                    onPressed: onToggleObscure,
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A tappable field (date picker, etc.) that looks like [AuthField].
+class AuthPickerField extends StatelessWidget {
+  const AuthPickerField({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.hint,
+    required this.onTap,
+    this.value,
+    this.trailing = Icons.calendar_today_outlined,
+  });
+
+  final String label;
+  final IconData icon;
+  final String hint;
+  final String? value;
+  final IconData trailing;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AuthLabel(label),
+        InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: InputDecorator(
+            decoration: authDecoration(
+              icon: icon,
+              suffix: Icon(trailing, size: 20, color: authMuted),
+            ),
+            child: Text(
+              value ?? hint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 14.5, color: value == null ? authHint : authInk),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Selectable pill used for blood group and sex.
+class AuthChoice extends StatelessWidget {
+  const AuthChoice({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.minWidth = 56,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final double minWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          constraints: BoxConstraints(minWidth: minWidth, minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: selected ? authRed : authFill,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: selected ? authRed : authLine),
+          ),
+          // Center (not Container.alignment) so the pill keeps its own width.
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? Colors.white : authLabel)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum AuthNoticeKind { error, success, info }
+
+/// Inline message above the submit button.
+class AuthNotice extends StatelessWidget {
+  const AuthNotice(this.message, {super.key, this.kind = AuthNoticeKind.error});
+  final String message;
+  final AuthNoticeKind kind;
+
+  @override
+  Widget build(BuildContext context) {
+    final (bg, border, fg, icon) = switch (kind) {
+      AuthNoticeKind.error => (
+          const Color(0xFFFFF1F2),
+          const Color(0xFFFECACA),
+          const Color(0xFFB91C1C),
+          Icons.error_outline
+        ),
+      AuthNoticeKind.success => (
+          const Color(0xFFF0FDF4),
+          const Color(0xFFBBF7D0),
+          const Color(0xFF15803D),
+          Icons.check_circle_outline
+        ),
+      AuthNoticeKind.info => (
+          const Color(0xFFEFF6FF),
+          const Color(0xFFBFDBFE),
+          const Color(0xFF1D4ED8),
+          Icons.info_outline
+        ),
+    };
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(icon, size: 18, color: fg),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+              child: Text(message,
+                  style: TextStyle(fontSize: 13, color: fg, height: 1.35))),
+        ],
+      ),
+    );
+  }
+}
+
+/// Full-width red submit button with a built-in loading state.
+class AuthPrimaryButton extends StatelessWidget {
+  const AuthPrimaryButton(
+      {super.key,
+      required this.label,
+      required this.onPressed,
+      this.loading = false});
+  final String label;
+  final VoidCallback? onPressed;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 50,
+      child: ElevatedButton(
+        onPressed: loading ? null : onPressed,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: authRed,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: authRed.withValues(alpha: 0.55),
+          disabledForegroundColor: Colors.white,
+          elevation: 0,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        child: loading
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: Colors.white))
+            : Text(label,
+                style:
+                    const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+      ),
+    );
+  }
+}
+
+/// Full-width outlined button (Continue with Google, etc.).
+class AuthOutlinedButton extends StatelessWidget {
+  const AuthOutlinedButton(
+      {super.key,
+      required this.label,
+      required this.onPressed,
+      this.leading,
+      this.loading = false});
+  final String label;
+  final VoidCallback? onPressed;
+  final Widget? leading;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 50,
+      child: OutlinedButton(
+        onPressed: loading ? null : onPressed,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: authLabel,
+          backgroundColor: Colors.white,
+          side: const BorderSide(color: authLine),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        child: loading
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2))
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (leading != null) ...[leading!, const SizedBox(width: 10)],
+                  Flexible(
+                    child: Text(label,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.w600)),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+/// A row-and-column grid of [AuthChoice] pills with equal widths.
+class AuthChoiceGroup extends StatelessWidget {
+  const AuthChoiceGroup({
+    super.key,
+    required this.options,
+    required this.value,
+    required this.onChanged,
+    this.columns = 4,
+  });
+
+  final List<String> options;
+  final String? value;
+  final ValueChanged<String> onChanged;
+
+  /// Pills per row on roomy screens; fewer on very narrow ones.
+  final int columns;
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = 8.0;
+    return LayoutBuilder(builder: (context, box) {
+      var cols = columns;
+      // Keep every pill at least ~64px wide.
+      while (cols > 1 && (box.maxWidth - gap * (cols - 1)) / cols < 64) {
+        cols--;
+      }
+      final width = (box.maxWidth - gap * (cols - 1)) / cols;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          for (final o in options)
+            SizedBox(
+              width: width,
+              child: AuthChoice(
+                label: o,
+                selected: value == o,
+                onTap: () => onChanged(o),
+              ),
+            ),
+        ],
+      );
+    });
+  }
+}

@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'api_config.dart';
 import 'utils/eligibility_answers.dart';
@@ -9,10 +9,7 @@ import 'widgets/auth_ui.dart';
 import 'web_login_screen.dart';
 
 const _red = Color(0xFFDC2626);
-const _redDark = Color(0xFFB91C1C);
 const _slate900 = Color(0xFF0F172A);
-const _slate700 = Color(0xFF334155);
-const _slate500 = Color(0xFF64748B);
 
 class WebSignupScreen extends StatefulWidget {
   const WebSignupScreen({super.key});
@@ -40,7 +37,6 @@ class _WebSignupScreenState extends State<WebSignupScreen> {
   String? _success;
 
   static const _bloodGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-  static final _emailRe = RegExp(r'^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$');
 
   @override
   void dispose() {
@@ -60,6 +56,25 @@ class _WebSignupScreenState extends State<WebSignupScreen> {
     if (picked != null && mounted) setState(() => _dob = picked);
   }
 
+  Future<Position?> _getLocation() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return null;
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
+        return null;
+      }
+      return await Geolocator.getCurrentPosition(
+              desiredAccuracy: LocationAccuracy.medium)
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _register() async {
     if (!_formKey.currentState!.validate()) return;
     if (_bloodGroup == null) {
@@ -75,6 +90,7 @@ class _WebSignupScreenState extends State<WebSignupScreen> {
       return;
     }
     setState(() { _loading = true; _error = null; _success = null; });
+    final pos = await _getLocation();
     try {
       final res = await http.post(
         Uri.parse('${ApiConfig.baseUrl}/api/auth/register'),
@@ -89,6 +105,9 @@ class _WebSignupScreenState extends State<WebSignupScreen> {
           'gender': _gender,
           'dob': '${_dob!.year}-${_dob!.month.toString().padLeft(2, '0')}-'
               '${_dob!.day.toString().padLeft(2, '0')}',
+          // Same as the app: real position if allowed, otherwise Karachi.
+          'gps_latitude': pos?.latitude ?? 24.8607,
+          'gps_longitude': pos?.longitude ?? 67.0011,
         }),
       ).timeout(const Duration(seconds: 15));
       if (!mounted) return;
@@ -109,6 +128,11 @@ class _WebSignupScreenState extends State<WebSignupScreen> {
       if (mounted) setState(() => _loading = false);
     }
   }
+
+  void _togglePass() => setState(() => _obscurePass = !_obscurePass);
+  void _toggleConfirm() => setState(() => _obscureConfirm = !_obscureConfirm);
+  void _setBloodGroup(String v) => setState(() => _bloodGroup = v);
+  void _setGender(String v) => setState(() => _gender = v);
 
   @override
   Widget build(BuildContext context) {
@@ -295,280 +319,156 @@ class _SignupForm extends StatelessWidget {
             title: 'Create your account',
             subtitle: 'One account for requesting blood and donating.',
           ),
-          const SizedBox(height: 28),
+          const SizedBox(height: 24),
 
-          // Name + Email row
-          LayoutBuilder(builder: (context, constraints) {
-            if (constraints.maxWidth > 400) {
-              return Row(children: [
-                Expanded(child: _WebField2(label: 'Full Name', controller: state._nameCtrl,
-                    icon: Icons.person_outline,
-                    validator: (v) => (v == null || v.trim().length < 3) ? 'Min 3 chars' : null)),
-                const SizedBox(width: 14),
-                Expanded(child: _WebField2(label: 'Email', controller: state._emailCtrl,
-                    icon: Icons.email_outlined, keyboardType: TextInputType.emailAddress,
-                    validator: (v) {
-                      if (v == null || v.trim().isEmpty) return 'Required';
-                      if (!_emailRe.hasMatch(v.trim())) return 'Invalid email';
-                      return null;
-                    })),
-              ]);
-            }
-            return Column(children: [
-              _WebField2(label: 'Full Name', controller: state._nameCtrl, icon: Icons.person_outline,
-                  validator: (v) => (v == null || v.trim().length < 3) ? 'Min 3 chars' : null),
-              const SizedBox(height: 14),
-              _WebField2(label: 'Email', controller: state._emailCtrl,
-                  icon: Icons.email_outlined, keyboardType: TextInputType.emailAddress,
-                  validator: (v) {
-                    if (v == null || v.trim().isEmpty) return 'Required';
-                    if (!_emailRe.hasMatch(v.trim())) return 'Invalid email';
-                    return null;
-                  }),
-            ]);
-          }),
-          const SizedBox(height: 14),
+          // Name + Email
+          _pair(
+            AuthField(
+              label: 'Full name',
+              hint: 'e.g. Ali Khan',
+              controller: state._nameCtrl,
+              icon: Icons.person_outline,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.name],
+              validator: (v) => (v == null || v.trim().length < 3)
+                  ? 'Enter at least 3 characters'
+                  : null,
+            ),
+            AuthField(
+              label: 'Email address',
+              hint: 'you@example.com',
+              controller: state._emailCtrl,
+              icon: Icons.email_outlined,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.email],
+              validator: (v) {
+                if (v == null || v.trim().isEmpty) return 'Email is required';
+                if (!_emailRe.hasMatch(v.trim())) return 'Enter a valid email';
+                return null;
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
 
-          // Phone
-          _WebField2(label: 'Phone Number', controller: state._phoneCtrl,
-              icon: Icons.phone_outlined, keyboardType: TextInputType.phone,
+          // Phone + weight
+          _pair(
+            AuthField(
+              label: 'Phone number',
+              hint: '03XXXXXXXXX',
+              controller: state._phoneCtrl,
+              icon: Icons.phone_outlined,
+              keyboardType: TextInputType.phone,
+              textInputAction: TextInputAction.next,
               inputFormatters: mobileInputFormatters,
-              validator: pakistaniMobileError),
-          const SizedBox(height: 14),
-
-          _WebField2(label: 'Weight (kg)', controller: state._weightCtrl,
+              autofillHints: const [AutofillHints.telephoneNumber],
+              validator: pakistaniMobileError,
+            ),
+            AuthField(
+              label: 'Weight (kg)',
+              hint: 'e.g. 70',
+              controller: state._weightCtrl,
               icon: Icons.monitor_weight_outlined,
               keyboardType: TextInputType.number,
-              validator: weightFieldError),
-          const SizedBox(height: 14),
+              textInputAction: TextInputAction.next,
+              validator: weightFieldError,
+            ),
+          ),
+          const SizedBox(height: 16),
 
           // Date of birth (decides donor age eligibility)
-          OutlinedButton.icon(
-            onPressed: state._pickDob,
-            icon: const Icon(Icons.cake_outlined, size: 18),
-            label: Text(state._dob == null
-                ? 'Select date of birth'
-                : 'Born ${state._dob!.day}/${state._dob!.month}/${state._dob!.year}'),
+          AuthPickerField(
+            label: 'Date of birth',
+            hint: 'Select your date of birth',
+            icon: Icons.cake_outlined,
+            value: state._dob == null
+                ? null
+                : '${state._dob!.day}/${state._dob!.month}/${state._dob!.year}',
+            onTap: state._pickDob,
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
 
           // Blood group
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Blood Group',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _slate700)),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8, runSpacing: 8,
-                children: _WebSignupScreenState._bloodGroups.map((bg) {
-                  final sel = state._bloodGroup == bg;
-                  return GestureDetector(
-                    onTap: () => state.setState(() => state._bloodGroup = bg),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      width: 52, height: 40,
-                      decoration: BoxDecoration(
-                        color: sel ? _red : const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: sel ? _red : const Color(0xFFE2E8F0)),
-                      ),
-                      child: Center(
-                        child: Text(bg,
-                            style: TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w700,
-                                color: sel ? Colors.white : _slate700)),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ],
+          const AuthLabel('Blood group'),
+          AuthChoiceGroup(
+            options: _WebSignupScreenState._bloodGroups,
+            value: state._bloodGroup,
+            onChanged: state._setBloodGroup,
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
 
           // Sex
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Sex',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _slate700)),
-              const SizedBox(height: 8),
-              Row(
-                children: ['Male', 'Female'].map((g) {
-                  final sel = state._gender == g;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: GestureDetector(
-                      onTap: () => state.setState(() => state._gender = g),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 150),
-                        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: sel ? _red : const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: sel ? _red : const Color(0xFFE2E8F0)),
-                        ),
-                        child: Text(g,
-                            style: TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w700,
-                                color: sel ? Colors.white : _slate700)),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ],
+          const AuthLabel('Sex'),
+          AuthChoiceGroup(
+            options: const ['Male', 'Female'],
+            columns: 2,
+            value: state._gender,
+            onChanged: state._setGender,
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
 
-          // Password row
-          LayoutBuilder(builder: (context, constraints) {
-            if (constraints.maxWidth > 400) {
-              return Row(children: [
-                Expanded(child: _WebField2(label: 'Password', controller: state._passCtrl,
-                    icon: Icons.lock_outline, obscureText: state._obscurePass,
-                    onToggleObscure: () => state.setState(() => state._obscurePass = !state._obscurePass),
-                    validator: (v) => (v == null || v.length < 6) ? 'Min 6 chars' : null)),
-                const SizedBox(width: 14),
-                Expanded(child: _WebField2(label: 'Confirm Password', controller: state._confirmCtrl,
-                    icon: Icons.lock_outline, obscureText: state._obscureConfirm,
-                    onToggleObscure: () => state.setState(() => state._obscureConfirm = !state._obscureConfirm),
-                    validator: (v) => v != state._passCtrl.text ? 'Passwords don\'t match' : null)),
-              ]);
-            }
-            return Column(children: [
-              _WebField2(label: 'Password', controller: state._passCtrl,
-                  icon: Icons.lock_outline, obscureText: state._obscurePass,
-                  onToggleObscure: () => state.setState(() => state._obscurePass = !state._obscurePass),
-                  validator: (v) => (v == null || v.length < 6) ? 'Min 6 chars' : null),
-              const SizedBox(height: 14),
-              _WebField2(label: 'Confirm Password', controller: state._confirmCtrl,
-                  icon: Icons.lock_outline, obscureText: state._obscureConfirm,
-                  onToggleObscure: () => state.setState(() => state._obscureConfirm = !state._obscureConfirm),
-                  validator: (v) => v != state._passCtrl.text ? 'Passwords don\'t match' : null),
-            ]);
-          }),
-          const SizedBox(height: 20),
-
-          // Error/Success
-          if (state._error != null) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFF1F2),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFFECACA)),
-              ),
-              child: Row(children: [
-                const Icon(Icons.error_outline, color: _red, size: 16),
-                const SizedBox(width: 8),
-                Expanded(child: Text(state._error!,
-                    style: const TextStyle(fontSize: 13, color: _redDark))),
-              ]),
+          // Passwords
+          _pair(
+            AuthField(
+              label: 'Password',
+              hint: 'At least 6 characters',
+              controller: state._passCtrl,
+              icon: Icons.lock_outline,
+              obscureText: state._obscurePass,
+              onToggleObscure: state._togglePass,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.newPassword],
+              validator: (v) => (v == null || v.length < 6)
+                  ? 'Min 6 characters'
+                  : null,
             ),
+            AuthField(
+              label: 'Confirm password',
+              hint: 'Repeat password',
+              controller: state._confirmCtrl,
+              icon: Icons.lock_outline,
+              obscureText: state._obscureConfirm,
+              onToggleObscure: state._toggleConfirm,
+              textInputAction: TextInputAction.done,
+              validator: (v) =>
+                  v != state._passCtrl.text ? 'Passwords don\'t match' : null,
+            ),
+          ),
+          const SizedBox(height: 22),
+
+          if (state._error != null) ...[
+            AuthNotice(state._error!),
             const SizedBox(height: 12),
           ],
           if (state._success != null) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF0FDF4),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFBBF7D0)),
-              ),
-              child: Row(children: [
-                const Icon(Icons.check_circle_outline, color: Color(0xFF16A34A), size: 16),
-                const SizedBox(width: 8),
-                Expanded(child: Text(state._success!,
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF15803D)))),
-              ]),
-            ),
+            AuthNotice(state._success!, kind: AuthNoticeKind.success),
             const SizedBox(height: 12),
           ],
 
-          SizedBox(
-            height: 50,
-            child: ElevatedButton(
-              onPressed: state._loading ? null : state._register,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _red, foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                elevation: 0,
-              ),
-              child: state._loading
-                  ? const SizedBox(width: 20, height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Text('Create Account',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-            ),
+          AuthPrimaryButton(
+            label: 'Create Account',
+            loading: state._loading,
+            onPressed: state._register,
           ),
         ],
       ),
     );
   }
+
+  /// Two fields side by side when there is room, stacked otherwise.
+  Widget _pair(Widget a, Widget b) => LayoutBuilder(builder: (context, box) {
+        if (box.maxWidth > 400) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: a),
+              const SizedBox(width: 14),
+              Expanded(child: b),
+            ],
+          );
+        }
+        return Column(children: [a, const SizedBox(height: 16), b]);
+      });
 }
 
 final _emailRe = RegExp(r'^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$');
-
-class _WebField2 extends StatelessWidget {
-  final String label;
-  final TextEditingController controller;
-  final IconData icon;
-  final bool obscureText;
-  final TextInputType? keyboardType;
-  final List<TextInputFormatter>? inputFormatters;
-  final String? Function(String?)? validator;
-  final VoidCallback? onToggleObscure;
-
-  const _WebField2({
-    required this.label,
-    required this.controller,
-    required this.icon,
-    this.obscureText = false,
-    this.keyboardType,
-    this.inputFormatters,
-    this.validator,
-    this.onToggleObscure,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _slate700)),
-        const SizedBox(height: 6),
-        TextFormField(
-          controller: controller,
-          obscureText: obscureText,
-          keyboardType: keyboardType,
-          inputFormatters: inputFormatters,
-          validator: validator,
-          style: const TextStyle(fontSize: 14, color: _slate900),
-          decoration: InputDecoration(
-            prefixIcon: Icon(icon, size: 18, color: _slate500),
-            suffixIcon: onToggleObscure != null
-                ? IconButton(
-                    icon: Icon(obscureText ? Icons.visibility_off : Icons.visibility,
-                        size: 18, color: _slate500),
-                    onPressed: onToggleObscure,
-                  )
-                : null,
-            border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-            enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-            focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(color: _red, width: 1.5)),
-            filled: true, fillColor: const Color(0xFFFAFAFA),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          ),
-        ),
-      ],
-    );
-  }
-}
